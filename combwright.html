@@ -1,0 +1,2372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<title>Combwright</title>
+<!--
+  Combwright — the flow-solver. A Through Line Application (host + station host).
+  Frame first, then the pour. This is v0.1: the shell stands on its own, and the
+  solve is a real JS structure-tensor PREVIEW in a Worker — no Python, no network.
+  The full comb-render and CANCEL_FARMER_TRACKS are the pour, and go behind the
+  same worker ticket that this preview already uses.
+  Built to __tl/__readme/You-buy-MDI-GI.md and through-line-a-guide.md. quiet + plur.
+-->
+<style>
+  /* ---- one authority per quantity; ask the thing that knows; 2px, honest contrast ---- */
+  :root{ --r:2px }
+  [hidden]{ display:none !important }   /* a hidden View is hidden, whatever its own display rule */
+  html,body{ height:100%; margin:0 }
+  body{ font:13px/1.5 ui-monospace,'DejaVu Sans Mono',Menlo,Consolas,monospace;
+        background:var(--ground); color:var(--ink);
+        -webkit-font-smoothing:antialiased }
+
+  /* the light ladder — data-light is the fine authority; body class mirrors coarse
+     (day|night) for the yard. setLight() is the ONE writer of both. */
+  body[data-light="day"]     { --ground:#eceae3; --ink:#161b22; --bar:#dedacf; --line:#c3bdaf;
+                               --panel:#f6f4ee; --dim:#5c6672; --hot:#1f7a5c; --acc:#2b8f6f;
+                               --bar-rgb:222,218,207; --panel-rgb:246,244,238; --ink-black:0,0,0; --scroll:#b4ad9f }
+  body[data-light="dusk"]    { --ground:#20242c; --ink:#c9d1da; --bar:#191d24; --line:#2c333d;
+                               --panel:#232830; --dim:#8a94a1; --hot:#37b088; --acc:#2b8f6f;
+                               --bar-rgb:25,29,36; --panel-rgb:35,40,48; --ink-black:0,0,0; --scroll:#3c434e }
+  body[data-light="night"]   { --ground:#000000; --ink:#cfd6de; --bar:#141a21; --line:#242c35;
+                               --panel:#12171e; --dim:#79838f; --hot:#37b088; --acc:#2b8f6f;
+                               --bar-rgb:20,26,33; --panel-rgb:18,23,30; --ink-black:0,0,0; --scroll:#39424d }
+  /* scrollbars wear the room, not hard white — charcoal at night, lightgray at day */
+  *{ scrollbar-width:thin; scrollbar-color:var(--scroll) transparent }
+  ::-webkit-scrollbar{ width:11px; height:11px }
+  ::-webkit-scrollbar-track{ background:transparent }
+  ::-webkit-scrollbar-thumb{ background:var(--scroll); border-radius:6px; border:3px solid transparent; background-clip:padding-box }
+  ::-webkit-scrollbar-thumb:hover{ background:var(--dim) }
+  ::-webkit-scrollbar-corner{ background:transparent }
+  body{ background:var(--ground); color:var(--ink); --glass:0 }
+
+  /* ---- Glassitect: every surface is transparent; its colour and a 2px frost live on a ::before
+     underneath — a fancy tablecloth read through a square glass plate. Each surface declares
+     --g-rgb (its Downcolour, per theme) and --g-a (how opaque it is at its glassiest). The master
+     --glass in [0,1] dials all of them: 0 = Quite-Opaque (solid), 1 = As-Translucent-As-You-Can.
+     The frost blurs the high-frequency pattern below so our own type stays legible. */
+  #titlebar::before, #tabbar::before, #toolbar::before,
+  #plinthbar::before, #status::before, .menu::before{
+    content:''; position:absolute; inset:0; z-index:-1; pointer-events:none;
+    background:rgba(var(--g-rgb,20,26,33), calc(1 - (1 - var(--g-a,.7)) * var(--glass,0)));
+    -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px) }
+
+  /* ---- six rows: bar · tabs · toolbar · work · plinth · band. only the work scrolls ---- */
+  .app{ display:grid; grid-template-rows:auto auto 1fr auto auto; height:100vh }
+
+  /* ---- the North stack: View tabs + control toolbar together; its bottom edge is the N separator ---- */
+  #north{ position:relative; z-index:130; transition:height .2s cubic-bezier(.4,0,.2,1) }   /* above the titlebar so the grip stays grabbable when pooshed flush */
+  #north.nudging{ transition:none }
+  #north > .band-clip{ position:absolute; inset:0; overflow:hidden; display:flex; flex-direction:column }
+  #ngrip{ position:absolute; bottom:-3px; left:0; right:0; height:7px; cursor:ns-resize; z-index:140 }
+  #ngrip:hover{ background:var(--acc); opacity:.45 }
+
+  /* ---- the View tabs ---- */
+  #tabbar{ position:relative; display:flex; align-items:center; gap:2px; height:32px; padding:0 8px; flex:0 0 auto;
+           background:transparent; --g-rgb:var(--bar-rgb); --g-a:.60; border-bottom:1px solid var(--line); user-select:none }
+  .tab{ font:inherit; color:var(--dim); background:transparent; border:1px solid transparent;
+        border-radius:var(--r); padding:4px 14px; cursor:pointer }
+  .tab:hover{ color:var(--ink); background:var(--line) }
+  .tab.on{ color:var(--ink); background:var(--panel); border-color:var(--line) }
+  .tab s{ text-decoration:none; opacity:.5; font-size:10px; margin-left:5px }
+
+  /* ---- the View's control toolbar (natural height; the separator never opens a void past it) ---- */
+  #toolbar{ position:relative; flex:0 0 auto; background:transparent; --g-rgb:var(--panel-rgb); --g-a:.66; border-bottom:1px solid var(--line) }
+  #toolbar .trow{ display:flex; align-items:center; gap:6px; height:44px; padding:0 12px; user-select:none }
+  .tbtn{ font:inherit; color:var(--ink); background:var(--bar); border:1px solid var(--line);
+         border-radius:var(--r); padding:5px 12px; cursor:pointer }
+  .tbtn:hover{ border-color:var(--acc) }
+  .tbtn.acc{ background:var(--acc); color:#eafff6; border-color:var(--acc) }
+  .tbtn.on{ border-color:var(--acc); color:var(--acc) }
+  .tbtn[disabled]{ opacity:.4; cursor:default }
+
+  /* ---- titlebar : lozenge · title · menus · spacer · Help · winctl ---- */
+  #titlebar{ display:flex; align-items:center; gap:12px; height:36px; padding:0 10px;
+             background:transparent; --g-rgb:var(--bar-rgb); --g-a:.60; border-bottom:1px solid var(--line);
+             position:relative; z-index:120; user-select:none }
+  .lozenge{ font:inherit; color:var(--ink); background:var(--panel);
+            border:1px solid var(--line); border-radius:var(--r); height:24px;
+            padding:0 9px; cursor:pointer }
+  .lozenge:hover{ border-color:var(--acc) }
+  .apptitle{ font-weight:600; white-space:nowrap }
+  .apptitle .sep{ color:var(--dim); margin:0 6px; font-weight:400 }
+  .apptitle .sub{ color:var(--dim); font-weight:400 }
+  .menubar{ display:flex; gap:2px }
+  .menubar > button{ font:inherit; color:var(--ink); background:transparent; border:0;
+                     border-radius:var(--r); padding:4px 8px; cursor:pointer }
+  .menubar > button:hover{ background:var(--line) }
+  .spacer{ flex:1 1 auto }
+  .winctl{ display:flex; align-items:center; gap:4px }
+  .lamp{ font:inherit; width:26px; height:24px; line-height:22px; text-align:center;
+         color:var(--dim); background:var(--panel); border:1px solid var(--line);
+         border-radius:var(--r); cursor:pointer; padding:0 }
+  .lamp.on{ color:var(--acc); border-color:var(--acc) }
+  .winctl .x{ color:var(--dim) }
+
+  /* drop menus at z 60, under the bar (120), over panels (40) */
+  .menu{ position:absolute; top:36px; min-width:230px; display:none; z-index:400;   /* above the bands (130) so the dropdowns are never under-lapped by the toolbar */
+         background:transparent; --g-rgb:var(--bar-rgb); --g-a:.94; border:1px solid var(--line); border-radius:var(--r);
+         padding:4px; box-shadow:0 6px 22px rgba(0,0,0,.35) }
+  .menu.up{ display:block }
+  .menu b{ display:block; padding:6px 9px; cursor:pointer; font-weight:600 }
+  .menu b:hover{ background:var(--line) }
+  .menu s{ display:block; text-decoration:none; opacity:.62; font-size:11px; font-weight:400 }
+  .menu .none{ padding:6px 9px; color:var(--dim) }
+
+  /* ---- the work : the one that gives ---- */
+  #surface{ overflow:auto; min-height:0; background:var(--ground) }
+  /* the View template: left controls · centre stage · right property-sheet */
+  .studio{ display:grid; grid-template-columns:var(--railw,248px) minmax(0,1fr) var(--inspw,264px); height:100%; min-height:0 }   /* minmax(0,1fr): the stage never lets its contents push the columns */
+  @media (max-width:820px){ .studio{ grid-template-columns:var(--railw,220px) minmax(0,1fr) } .inspector{ display:none } }
+  @media (max-width:560px){ .studio{ grid-template-columns:1fr } .rail{ display:none } }
+  /* each edge of the stage is a grip — West and East, identical, at the studio level so they never ride the scrollbar */
+  .studio{ position:relative }
+  .egrip{ position:absolute; top:0; bottom:0; width:13px; cursor:ew-resize; z-index:6 }   /* West and East: one width, one reach */
+  .egrip::after{ content:''; position:absolute; top:0; bottom:0; left:50%; width:2px; margin-left:-1px;
+                 background:var(--acc); opacity:0; transition:opacity .12s }   /* a hint of the seam, both sides the same */
+  .egrip:hover::after{ opacity:.5 }
+  body.app-grabbing .egrip::after{ opacity:.6 }
+  #wgrip{ left:calc(var(--railw,248px) - 6px) }
+  #egrip{ right:calc(var(--inspw,264px) - 6px) }
+  @media (max-width:820px){ #egrip{ display:none } }
+  @media (max-width:560px){ #wgrip{ display:none } }
+
+  .inspector{ position:relative; border-left:1px solid var(--line); padding:14px; overflow:auto; scrollbar-gutter:stable;
+              background:rgba(var(--bar-rgb), .55); -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px) }   /* the Wings wear a fixed charcoal floor, the Flowerbox's 55% — it keeps the readouts legible over any ground. scrollbar-gutter:stable so filling it never reflows the stage */
+  .inspector h2{ font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--dim);
+                 margin:0 0 10px; font-weight:600 }
+  .inspector .subtle{ color:var(--dim); font-size:11px; margin:2px 0 12px }
+  .prop{ display:flex; align-items:baseline; gap:8px; padding:3px 0; border-bottom:1px solid var(--line) }
+  .prop .k{ color:var(--dim); flex:0 0 92px }
+  .prop .v{ color:var(--ink); font-variant-numeric:tabular-nums; margin-left:auto; text-align:right }
+  .prop.head{ border-bottom:0; color:var(--dim); text-transform:uppercase; font-size:10px;
+              letter-spacing:.1em; padding-top:12px }
+  /* a View that is not yet built: a swept black-box stage with a few halfhints */
+  .soon{ display:flex; align-items:center; justify-content:center; height:100%; background:#000;
+         color:var(--dim); text-align:center; padding:24px }
+  .soon .card{ max-width:520px; line-height:1.7 }
+  .soon .card b{ color:var(--ink); font-weight:600; letter-spacing:.02em }
+  .soon .card i{ color:var(--acc); font-style:normal }
+
+  /* ---- Prophany: the dark room. rail | field | inspector over the top, a quiet adjustable text footer below ---- */
+  .prophany{ display:grid; grid-template-columns:var(--railw,248px) minmax(0,1fr) var(--inspw,264px);
+             grid-template-rows:minmax(0,1fr) auto auto auto; height:100%; min-height:0 }
+  .prophany-plate{ grid-column:2; grid-row:1; display:flex; align-items:center; justify-content:center; padding:14px; min-height:0; background:#000 }   /* true black — the law's floor, the dark room */
+  .prophany #pcv{ max-width:100%; max-height:100%; width:auto; height:auto; aspect-ratio:1/1; background:#000 }
+  .prophany .rail{ grid-column:1; grid-row:1 }
+  .prophany .inspector{ grid-column:3; grid-row:1 }
+  /* the spectrogram — one more channel of machine-assisted synaesthesia — stands between the field and the text footer */
+  .pro-specstrip{ grid-column:1 / -1; grid-row:2; display:flex; align-items:center; gap:8px; height:28px; padding:0 12px;
+                  border-top:1px solid var(--line); background:rgba(var(--bar-rgb), .5); user-select:none }
+  .pro-strip-lab{ color:var(--dim); font-size:11px; letter-spacing:.1em; text-transform:uppercase }
+  .pro-scale{ font:inherit; font-size:11px; color:var(--ink); background:var(--bar); border:1px solid var(--line);
+              border-radius:var(--r); padding:2px 10px; cursor:pointer }
+  .pro-scale:hover{ border-color:var(--acc) }
+  .pro-scale.on{ background:var(--acc); color:#eafff6; border-color:var(--acc) }
+  .pro-strip-note{ color:var(--dim); font-size:11px; margin-left:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .pro-spectro{ grid-column:1 / -1; grid-row:3; background:#000; border-top:1px solid var(--line); line-height:0 }
+  .pro-spectro #pspec{ display:block; width:100%; height:150px; background:#000; cursor:ew-resize }
+  .prophany-foot{ grid-column:1 / -1; grid-row:4; border-top:1px solid var(--line);
+                  background:rgba(var(--bar-rgb), .55); -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px) }
+  .prophany-foot textarea{ display:block; width:100%; box-sizing:border-box; min-height:38px; height:64px; resize:vertical;
+                           font:inherit; font-size:12px; line-height:1.5; color:#f4f7fb; background:transparent;
+                           border:0; outline:none; padding:8px 12px }
+  .prophany-foot textarea::placeholder{ color:var(--dim) }
+  .tsep{ width:1px; align-self:stretch; margin:8px 4px; background:var(--line) }
+  .tnote{ color:var(--dim); font-size:11px; margin-left:2px }
+
+  /* ---- Intertwine: the intake. rail of controls, the fused plate, the Inspector, the Working Images strip ---- */
+  .intertwine{ display:grid; grid-template-columns:var(--railw,248px) minmax(0,1fr) var(--inspw,264px); grid-template-rows:minmax(0,1fr) auto; height:100%; min-height:0 }
+  .itw-plate{ grid-column:2; grid-row:1; display:flex; align-items:center; justify-content:center; padding:14px; min-height:0; background:#000 }
+  .intertwine #icv{ max-width:100%; max-height:100%; width:auto; height:auto; aspect-ratio:1/1; background:#000 }
+  .intertwine .rail{ grid-column:1; grid-row:1 } .intertwine .inspector{ grid-column:3; grid-row:1 }
+  .itw-row{ display:flex; align-items:center; gap:6px; margin:0 0 8px }
+  .itw-row > span{ color:var(--dim); font-size:11px; flex:0 0 auto; min-width:34px }
+  .itw-row .tbtn{ padding:3px 10px; flex:0 0 auto }
+  /* Working Images — one line, always present, its label nestled in the corner so it never crowds the images */
+  .itw-strip{ grid-column:1 / -1; grid-row:2; position:relative; height:116px; border-top:1px solid var(--line); background:linear-gradient(rgba(0,0,0,.5), rgba(0,0,0,.5)), rgba(var(--bar-rgb), .5) }
+  .itw-strip-label{ position:absolute; top:4px; left:0; z-index:2; pointer-events:none; font-size:9.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim);
+                    padding:2px 14px 3px 10px; background:linear-gradient(90deg, rgba(var(--bar-rgb),.92) 55%, rgba(var(--bar-rgb),0)) }
+  .itw-cells{ display:flex; gap:8px; align-items:flex-start; height:100%; overflow-x:auto; overflow-y:hidden; padding:17px 8px 18px 104px; scrollbar-width:thin }
+  .itw-invite{ color:var(--dim); font-size:11px; align-self:center }
+  .itw-cell{ position:relative; flex:0 0 auto; width:56px; display:flex; flex-direction:column; align-items:center; gap:2px }
+  .itw-corr{ font-size:9px; color:var(--dim); font-variant-numeric:tabular-nums; line-height:1.1; align-self:flex-start; padding-left:2px; text-align:left }
+  .itw-thumb{ width:52px; height:52px; object-fit:cover; background:#000; border:1px solid var(--line); border-radius:var(--r); display:block }
+  .itw-name{ font-size:9px; color:var(--dim); max-width:56px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .itw-mir{ position:absolute; top:-4px; left:-2px; font-size:11px; color:#39d98a; text-shadow:0 0 3px #000,0 0 3px #000 }
+  .itw-cell.troubled .itw-thumb{ border-color:#d9534f } .itw-cell.troubled .itw-corr{ color:#e8756f }
+  .itw-x{ position:absolute; top:-5px; right:-5px; width:18px; height:18px; line-height:16px; text-align:center; font-size:15px; color:#eee; background:rgba(0,0,0,.65); border:1px solid var(--line); border-radius:50%; cursor:pointer; padding:0 }
+  .itw-x:hover{ background:#d9534f; border-color:#d9534f }
+  /* ---- the pins: an eye must be there. Four corners of a thing that should be square, and THOTH straightens it. Green is the law's straight. ---- */
+  .itw-stage{ position:relative; display:block; aspect-ratio:1 / 1; max-width:100%; max-height:100%; margin:auto }
+  .itw-plate #icv{ width:100%; height:100%; display:block }
+  .itw-guide{ position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; z-index:2 }
+  .itw-guide polygon{ fill:rgba(57,217,138,.05); stroke:#39d98a; stroke-width:1; stroke-dasharray:4 3; vector-effect:non-scaling-stroke }
+  .itw-pins{ position:absolute; inset:0; z-index:3 }
+  .itw-pins.armed{ cursor:crosshair }
+  .itw-pin{ position:absolute; transform:translate(-50%,-50%); width:24px; height:24px; cursor:grab; touch-action:none }
+  .itw-pin.drag{ cursor:grabbing }
+  .itw-pin::before{ content:''; position:absolute; left:50%; top:0; width:1px; height:100%; background:#39d98a; transform:translateX(-50%) }
+  .itw-pin::after{ content:''; position:absolute; top:50%; left:0; height:1px; width:100%; background:#39d98a; transform:translateY(-50%) }
+  .itw-pin .hd{ position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); font-weight:700; font-size:15px; line-height:1; color:#eafff2; text-shadow:0 0 3px #000,0 0 3px #000,0 1px 2px #000; pointer-events:none }
+  .itw-pin .rl{ position:absolute; left:calc(50% + 9px); top:calc(50% - 15px); font-size:8px; font-weight:600; letter-spacing:.08em; color:#bff0d4; text-shadow:0 0 3px #000,0 0 3px #000; pointer-events:none }
+  .pinnote{ font-size:10px; color:var(--dim); line-height:1.3; margin:2px 0 6px }
+  .btn.acc.pinned{ background:#2c6e9c; border-color:#2c6e9c; color:#eaf4ff }   /* the plate now stands straight — blue reports it done */
+  .btn.acc.done{ background:#2c6e9c; border-color:#2c6e9c; color:#eaf4ff }   /* green establishes, blue reports done — until the state it made goes stale */
+  .btn.acc.done:hover{ filter:brightness(1.08) }
+
+  /* ---- Djehuty: the scribe. Phase one is Open — rail of Open controls, the opened plate, the Inspector of what is here ---- */
+  .djehuty{ display:grid; grid-template-columns:var(--railw,248px) minmax(0,1fr) var(--inspw,264px); height:100%; min-height:0 }
+  .dje-plate{ grid-column:2; display:flex; align-items:center; justify-content:center; padding:14px; min-height:0; background:#000 }
+  .djehuty #dcv{ max-width:100%; max-height:100%; width:auto; height:auto; aspect-ratio:1/1; background:#000 }
+  .djehuty .rail{ grid-column:1 } .djehuty .inspector{ grid-column:3 }
+  /* ---- Flowerbox: the 64px snapshot gallery; each cell re-runs its program ---- */
+  /* Flowerbox keeps a charcoal floor at 55% so no wild ground outshouts the mini thumbnails */
+  .flowerbox{ height:100%; overflow:auto; padding:18px 20px;
+              background:rgba(var(--bar-rgb), .55); -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px) }
+  .fb-head{ color:#f4f7fb; font-size:12px; line-height:1.6; margin-bottom:16px; max-width:640px }
+  .fb-grid{ display:grid; grid-template-columns:repeat(auto-fill, 64px); gap:16px 14px; align-content:start }
+  .fb-cell{ position:relative; width:64px; cursor:pointer }
+  .fb-cell img{ width:64px; height:64px; display:block; background:#000; border:1px solid var(--line) }
+  .fb-cell:hover img{ border-color:var(--acc) }
+  .fb-cap{ font-size:9px; color:#f4f7fb; margin-top:3px; text-align:center; overflow:hidden;
+           white-space:nowrap; text-overflow:ellipsis; font-variant-numeric:tabular-nums }
+  .fb-del{ position:absolute; top:-7px; right:-7px; width:17px; height:17px; border-radius:2px; padding:0;
+           border:1px solid var(--line); background:var(--panel); color:var(--dim); font-size:12px; line-height:1;
+           cursor:pointer; display:none }
+  .fb-cell:hover .fb-del{ display:block }
+  .fb-del:hover{ color:#e0705a; border-color:#e0705a }
+  .fb-dl{ position:absolute; top:-7px; left:-7px; width:17px; height:17px; border-radius:2px; padding:0;
+          border:1px solid var(--line); background:var(--panel); color:var(--dim); font-size:11px; line-height:1;
+          cursor:pointer; display:none }
+  .fb-cell:hover .fb-dl{ display:block }
+  .fb-dl:hover{ color:var(--acc); border-color:var(--acc) }
+  .fb-empty{ color:#f4f7fb; font-size:13px }
+
+  .rail{ position:relative; border-right:1px solid var(--line); padding:14px; overflow:auto; scrollbar-gutter:stable;
+         background:rgba(var(--bar-rgb), .55); -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px) }   /* the Wings wear a fixed charcoal floor, the Flowerbox's 55% — it keeps the controls legible over any ground */
+  .rail h2{ font-size:11px; letter-spacing:.12em; text-transform:uppercase;
+            color:var(--dim); margin:18px 0 8px; font-weight:600 }
+  .rail h2:first-child{ margin-top:0 }
+  .row{ display:flex; align-items:center; gap:8px; margin:6px 0 }
+  .row label{ flex:0 0 auto; color:var(--dim) }
+  .row .val{ margin-left:auto; font-variant-numeric:tabular-nums }
+  input[type=range]{ width:100%; accent-color:var(--acc) }
+  .btn{ font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line);
+        border-radius:var(--r); padding:6px 10px; cursor:pointer; width:100% }
+  .btn:hover{ border-color:var(--acc) }
+  .btn.acc{ background:var(--acc); color:#eafff6; border-color:var(--acc) }
+  select{ font:inherit; color:var(--ink); background:var(--panel);
+          border:1px solid var(--line); border-radius:var(--r); padding:5px; width:100% }
+  /* Load Image is a MAJOR button — full width and as green as Solve */
+  .file{ display:block; box-sizing:border-box; text-align:center; cursor:pointer; font:inherit;
+         color:#eafff6; background:var(--acc); border:1px solid var(--acc); border-radius:var(--r);
+         padding:6px 10px; width:100% }
+  .file:hover{ filter:brightness(1.08) }
+  .hint{ color:var(--dim); font-size:11px; margin:4px 0 0 }
+  /* the source head of the rail: the image name, then Load · plates · Sample · Solve, compact */
+  .pr-name{ color:#f4f7fb; font-size:12px; margin:0 0 8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .rail .file, .rail #bPics, .rail .btn{ margin:0 0 6px }
+  hr.rl{ border:0; border-top:1px solid var(--line); opacity:.7; margin:12px 0 }
+  /* the Property Sheet rows: name — value on one line, a slim control, a terse caption */
+  #railctl .pr{ margin:0 0 9px }
+  #railctl .pr-h{ display:flex; align-items:baseline; justify-content:space-between; gap:8px; min-height:16px }
+  #railctl .pr-n{ color:var(--ink); font-size:12px }
+  #railctl .pr-v{ color:var(--ink); font-variant-numeric:tabular-nums; font-size:12px }
+  #railctl .e-sl{ width:100%; height:14px; margin:2px 0 1px }
+  #railctl .pr-d{ color:var(--dim); font-size:10.5px; line-height:1.35; margin:0 }
+  #railctl .pr-chk{ width:15px; height:15px; margin:0; accent-color:var(--acc); cursor:pointer }
+  #railctl .pr-sel{ width:auto; font:inherit; color:var(--ink); background:var(--panel);
+                    border:1px solid var(--line); border-radius:var(--r); padding:1px 5px }
+
+  .plate{ display:flex; align-items:center; justify-content:center; padding:18px; min-height:0;
+          background:#000 }   /* the stage is true black in every theme; canvas and surround are one #000000FF field */
+  canvas{ max-width:100%; max-height:100%; display:block }   /* bare surface: no CSS background, no frame, no round — the only black is the one we draw (#000000FF) */
+  /* Throughview: when a Background station paints the back of the room, the stage gives up its black
+     so the ground shows through — the canvas art and the control panels stay solid. */
+  body.tl-ground .plate,
+  body.tl-ground #surface{ background:transparent }
+  body.tl-ground{ background:transparent }
+
+  /* ---- the band : one line, never silent ---- */
+  #status{ display:flex; align-items:center; gap:16px; height:30px; padding:0 12px;
+           background:transparent; --g-rgb:var(--bar-rgb); --g-a:.60; border-top:1px solid var(--line); font-size:12px;
+           position:relative; z-index:120 }
+  #status .say{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink) }
+  #status .grow{ flex:1 1 auto }
+  #status .facts{ color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap }
+  #status .boosted{ color:var(--acc) }
+
+  .app-grabbing{ user-select:none; cursor:grabbing }
+  .app-grabbing iframe{ pointer-events:none }
+
+  /* ---- the Southern plinth: Erlic — the log is the artifact. Content clips in a wrapper so the grip is never clipped away ---- */
+  #plinth{ background:transparent; border-top:1px solid var(--line);
+           height:200px; position:relative; z-index:130; transition:height .2s cubic-bezier(.4,0,.2,1) }   /* above the footer so the grip stays on top when pooshed flush */
+  #plinth.closed{ height:40px }
+  #plinth.nudging{ transition:none }                        /* while a hand is on the grip, track the cursor 1:1 — no glide */
+  #plinth > .band-clip{ position:absolute; inset:0; overflow:hidden; display:flex; flex-direction:column }
+  #plinthgrip{ position:absolute; top:-3px; left:0; right:0; height:7px; cursor:ns-resize; z-index:140 }   /* above the footer, so it stays grabbable even flush */
+  #plinthgrip:hover{ background:var(--acc); opacity:.45 }
+  #plinthbar{ position:relative; display:flex; align-items:center; gap:10px; height:39px; padding:0 12px; flex:0 0 auto;
+              background:transparent; --g-rgb:var(--bar-rgb); --g-a:.66; border-bottom:1px solid var(--line); user-select:none }
+  #plinthbar .t{ font-weight:600 }
+  #plinthbar .sub{ color:var(--dim); font-size:11px }
+  #plinthbar .grow{ flex:1 1 auto }
+  #plinthbar .x{ font:inherit; color:var(--dim); background:transparent; border:0; cursor:pointer; padding:2px 8px }
+  #plinthbar .x:hover{ color:var(--ink) }
+  #plinthbody{ position:relative; display:flex; flex-direction:column; min-height:0; flex:1 1 auto;
+               background:rgba(0,0,0,.82); -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px) }   /* Log and Console are 82% black — even the Console is a piece of glass */
+  #plinth.closed #plinthbody{ display:none }
+  #erlicLog{ flex:1 1 auto; overflow:auto; padding:8px 12px; font-size:12px; line-height:1.55; background:transparent; color:#f4f7fb }   /* bright white, so the console below meets it line to line */
+  #erlicLog .ln{ white-space:pre-wrap }
+  #erlicLog .sec{ color:var(--dim); text-transform:uppercase; font-size:10px; letter-spacing:.1em; margin-top:8px }
+  #erlicLog .verb{ color:var(--acc) }
+  #erlicLog .why{ color:var(--dim) }
+  #erlicLog .cmp{ color:#e0705a }
+  #erlicLog .lnno{ display:inline-block; width:2.1em; color:#4f8ff0; -webkit-user-select:none; user-select:none;
+                   font-variant-numeric:tabular-nums; text-align:right; margin-right:.8em; opacity:.85 }
+  #erlicLog .sec .lnno{ opacity:.5 }
+  /* the transport: [Start] [< Untake] step [Retake >] [End] — the origin is black on black */
+  #transport{ display:flex; align-items:center; gap:2px; user-select:none }
+  #transport button{ font:inherit; font-size:12px; background:var(--panel); border:1px solid var(--line);
+                     color:var(--dim); cursor:pointer; padding:5px 13px; border-radius:2px }
+  #transport button:hover:not(:disabled){ color:var(--ink); border-color:var(--acc) }
+  #transport button:disabled{ opacity:.3; cursor:default }
+  #transport #tStart{ color:#0c0c0c; background:transparent; border-color:transparent }   /* black on black — the beginning is nothing */
+  #transport #tStart:hover:not(:disabled){ color:var(--dim); border-color:var(--line); background:var(--panel) }
+  #transport .step{ color:var(--ink); font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase;
+                    min-width:5.2em; text-align:center; font-variant-numeric:tabular-nums }   /* STEP is capitals — brighter, white */
+  /* the Console is not a box — it is writing. No embox: the same black as the Log,
+     the same monospace, bright white ink, meeting the log line to line, as over a modem. */
+  .erlic-prompt{ display:flex; align-items:baseline; gap:8px; margin:0; padding:6px 12px; flex:0 0 auto;
+                 background:transparent; border:0; border-top:1px solid rgba(255,255,255,.18); border-bottom:1px solid rgba(255,255,255,.18);
+                 font-size:12px; line-height:1.55 }   /* a pediment: two faint lines frame the Console between Log and erlicSay */
+  .erlic-prompt .caret{ color:var(--acc); font-weight:600 }
+  #erlicIn{ flex:1 1 auto; font:inherit; font-size:12px; line-height:1.55; color:#f4f7fb;
+            background:transparent; border:0; outline:none }   /* bright white — the line you type is the next line of the log */
+  #erlicIn::placeholder{ color:var(--dim); opacity:.5 }
+  /* erlicSay is its own strip below the Console, with its own thin border — not part of a window it is not part of */
+  #erlicSay{ padding:5px 12px; color:var(--dim); font-size:11px; flex:0 0 auto;
+             border-top:1px solid var(--line); background:rgba(var(--bar-rgb), .5) }
+  #erlicSay:empty{ padding:0; border-top:0 }   /* silence takes no room — no text, no padding, no line, flat to the foot */
+
+  /* ---- About — Combwright Glaser. Themed tokens throughout, so it wears Day, Dusk and Night with the app.
+         The only constant is the icon well: the flow law is always laid over true black. ---- */
+  #aboutveil, #creditsveil{ display:none; position:fixed; inset:0; z-index:1000; place-items:center;
+              background:rgba(0,0,0,.5); -webkit-backdrop-filter:blur(1px); backdrop-filter:blur(1px) }
+  #aboutveil.on, #creditsveil.on{ display:grid }
+  .about-dlg{ width:400px; max-width:calc(100vw - 32px); color:var(--ink); font-size:12px; line-height:1.4;
+              background:rgba(var(--panel-rgb), .97); border:1px solid var(--line); border-radius:var(--r);
+              -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px);
+              box-shadow:0 12px 44px rgba(0,0,0,.55) }
+  .about-title{ color:var(--ink); font-weight:600; padding:8px 12px;
+                background:rgba(var(--bar-rgb), .5); border-bottom:1px solid var(--line) }   /* the app's bar idiom — ink flips with the theme */
+  .about-body{ display:flex; gap:16px; padding:16px 16px 6px }
+  .about-icon{ flex:0 0 auto; align-self:flex-start; width:56px; height:56px; display:grid; place-items:center;
+               background:#000; border:1px solid var(--line); border-radius:var(--r) }   /* true black, the law's floor */
+  .about-glyph{ font-size:34px; line-height:1; font-weight:700; letter-spacing:-1px }
+  .about-glyph i{ font-style:italic }
+  .about-glyph .r{ color:#ff4d5e }   /* red — the counter lay */
+  .about-glyph .g{ color:#39d98a }   /* green — the straight and radial */
+  .about-glyph .b{ color:#3aa0ff }   /* blue — the clockwise */
+  .about-text{ flex:1 1 auto; min-width:0 }
+  .about-app{ color:var(--ink); font-size:22px; font-weight:700; line-height:1.05; letter-spacing:.01em }
+  .about-sub{ color:var(--dim); margin-top:2px }
+  .about-ver{ color:var(--dim); font-size:11px; margin-top:7px }
+  .about-rule{ border:0; border-top:1px solid var(--line); opacity:.7; margin:10px 0 }
+  .about-desc{ margin:6px 0; color:var(--ink) }
+  .about-fine{ margin:4px 0 0; font-size:11px; color:var(--dim) }
+  .about-btnrow{ padding:12px 16px 14px; text-align:right; border-top:1px solid var(--line) }
+  .about-ok{ font:inherit; color:#eafff6; background:var(--acc); border:1px solid var(--acc); border-radius:var(--r);
+             min-width:78px; padding:6px 20px; cursor:pointer }   /* the confirm green, as Solve and Load wear it */
+  .about-ok:hover{ filter:brightness(1.08) }
+  .about-ok:focus{ outline:1px solid #eafff6; outline-offset:2px }
+</style>
+</head>
+<body data-light="night" class="night">
+<div class="app">
+
+  <div id="titlebar">
+    <button class="lozenge" id="loz" title="Applets, and the house">&lt;&gt; Combwright</button>
+    <div class="apptitle"><span class="sub">a flow-solver.</span></div>
+    <nav class="menubar">
+      <button data-menu="file">File</button>
+      <button data-menu="edit">Edit</button>
+      <button data-menu="view">View</button>
+      <button data-menu="help">Help</button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="winctl">
+      <button class="lamp" data-light="day"  title="Day">☀</button>
+      <button class="lamp" data-light="dusk" title="Dusk">◐</button>
+      <button class="lamp on" data-light="night" title="Night">☽</button>
+    </div>
+  </div>
+
+  <div id="north">
+    <div class="band-clip">
+      <div id="tabbar"><!-- cast from the VIEWS registry: the strip and the View menu share one source --></div>
+      <div id="toolbar">
+        <div class="trow" id="trowFloriate">
+          <button class="tbtn acc" id="tSolve">Solve</button>
+          <button class="tbtn" id="tReset">Reset</button>
+          <button class="tbtn" id="tOrig">Show original</button>
+          <button class="tbtn" id="tSnap" title="Snapshot the field into the Flowerbox — the cell holds this program.">Snapshot</button>
+        </div>
+        <div class="trow" id="trowProphany" hidden>
+          <button class="tbtn acc" id="pPlay" title="Say it at the top of your silent lungs. Then measure what parts the dark.">Play ▸</button>
+          <button class="tbtn" id="pStop" title="Stop the emission." disabled>Stop</button>
+          <span class="tsep"></span>
+          <button class="tbtn" id="pWipe" title="Sweep the room back to true black.">Wipe</button>
+          <span class="tnote" id="pNote">the dark room — swept and waiting</span>
+        </div>
+      </div>
+    </div>
+    <div id="ngrip" title="Drag to tuck the tabs and tools toward the menu bar - single-click to pop up, and back."></div>
+  </div>
+
+  <main id="surface">
+    <div class="intertwine" id="intertwineView" hidden>
+      <aside class="rail">
+        <div class="pr-name" id="itwName">No snaps yet</div>
+        <p class="hint">Pin, intercomprehend, entwine unto resolution. Load a bundle of snaps of one subject.</p>
+        <label class="file">Load one image ...<input type="file" id="itwOne" accept="image/*" hidden></label>
+        <label class="file">Load image .zip ...<input type="file" id="itwZip" accept=".zip,application/zip" hidden></label>
+        <div class="itw-row"><span>Size</span>
+          <button class="tbtn on" id="itwS512" data-size="512">512</button>
+          <button class="tbtn" id="itwS1024" data-size="1024">1024</button>
+        </div>
+        <button class="btn acc" id="itwGo" disabled>Intertwine</button>
+        <button class="btn acc" id="itwAuto" disabled title="Blend to a consensus, find the hero, orient every snap to it — up, down and mirror settled — then entwine">Auto-orient &amp; entwine</button>
+        <div class="itw-row"><span>Pins</span>
+          <button class="tbtn" id="itwPinsClear" disabled>clear</button>
+        </div>
+        <p class="pinnote" id="itwPinNote">Entwine first. Then click the plate — four corners of a thing that should be square.</p>
+        <button class="btn acc" id="itwRectify" disabled>Rectify to top-down</button>
+        <button class="btn" id="itwToFlo" disabled>To Floriate</button>
+        <hr class="rl">
+        <div class="itw-row"><span>Show</span>
+          <button class="tbtn on" id="itwViewFused" data-show="fused">Fused</button>
+          <button class="tbtn" id="itwViewConf" data-show="conf">Certainty</button>
+        </div>
+        <p class="hint" style="opacity:.7">Certainty is drawn as granular light — dense where the frames agree, sparse where they do not.</p>
+      </aside>
+      <div class="plate itw-plate">
+        <div class="itw-stage" id="itwStage">
+          <canvas id="icv" width="512" height="512"></canvas>
+          <svg class="itw-guide" id="itwGuide" viewBox="0 0 1 1" preserveAspectRatio="none" hidden><polygon id="itwQuad" points=""></polygon></svg>
+          <div class="itw-pins" id="itwPins"></div>
+        </div>
+      </div>
+      <aside class="inspector" id="itwInspector">
+        <h2>Inspector</h2>
+        <div class="subtle">Pin, intercomprehend, entwine.</div>
+        <div id="itwprops"></div>
+      </aside>
+      <div class="itw-strip" id="itwStrip">
+        <span class="itw-strip-label">Working Images</span>
+        <div class="itw-cells" id="itwStripCells"><span class="itw-invite">— load a bundle to begin the entwine —</span></div>
+      </div>
+    </div>
+    <div class="studio" data-view="floriate">
+      <aside class="rail">
+        <div class="pr-name" id="railImgName">Sample field</div>
+        <label class="file">Load Image ...<input type="file" id="bFile" accept="image/*" hidden></label>
+        <select id="bPics"><option value="">— known or loaded —</option></select>
+        <button class="btn" id="bSample">Sample field</button>
+        <button class="btn acc" id="bSolve">Solve</button>
+        <hr class="rl">
+        <!-- the knobs are RENDERED FROM THE ERLIC LOG as a Property Sheet. A slider is an Erlic line. -->
+        <div id="railctl"></div>
+      </aside>
+
+      <div class="plate"><canvas id="cv" width="512" height="512"></canvas></div>
+      <aside class="inspector" id="inspector">
+        <h2>Inspector</h2>
+        <div class="subtle">This View's live state. Click a control to focus it.</div>
+        <div id="props"></div>
+      </aside>
+      <div class="egrip" id="wgrip" title="Drag to widen the controls"></div>
+      <div class="egrip" id="egrip" title="Drag to widen the inspector"></div>
+    </div>
+    <div class="flowerbox" id="flowerboxView" hidden>
+      <div class="fb-head">Flowerbox — snapshots of the field. Each cell keeps its own Erlic program. Click a cell to re-run it in Floriate.</div>
+      <div id="flowerGrid" class="fb-grid"></div>
+    </div>
+    <div class="prophany" id="prophanyView" hidden>
+      <aside class="rail prophany-rail">
+        <div class="pr-name">The dark room</div>
+        <p class="hint">Say it at the top of your silent lungs. The waves come head-on. Then we measure what parts the dark from true black.</p>
+        <hr class="rl">
+        <div id="proctl">
+          <p class="hint" style="opacity:.7">Toplock at twelve — degree zero is up, so the EEEE stands vertical. Fresh waves blueshift near the core. Trailing phanons flush red and phase to ambient.</p>
+        </div>
+      </aside>
+      <div class="plate prophany-plate"><canvas id="pcv" width="512" height="512"></canvas></div>
+      <aside class="inspector" id="proinspector">
+        <h2>Inspector</h2>
+        <div class="subtle">Thing and moment — what the dark room is doing.</div>
+        <div id="proprops"></div>
+      </aside>
+      <div class="pro-specstrip" id="proSpecStrip">
+        <span class="pro-strip-lab">spectrogram</span>
+        <button class="pro-scale on" data-scale="standard">standard</button>
+        <button class="pro-scale" data-scale="mel">mel</button>
+        <span class="pro-strip-note" id="proSpecNote"></span>
+      </div>
+      <div class="pro-spectro" id="proSpectroWrap">
+        <canvas id="pspec" width="1024" height="150" title="wheel to zoom · grab and throw · double-click to re-follow the live edge"></canvas>
+      </div>
+      <div class="prophany-foot" id="proFoot">
+        <textarea id="proText" spellcheck="false" placeholder="Paste a bucket of text — an article or so. For now Play sounds a simulated EEEE at 220 Hz — four seconds of one note, like a whistle."></textarea>
+      </div>
+    </div>
+    <div class="djehuty" id="djehutyView" hidden>
+      <aside class="rail">
+        <div class="pr-name" id="djeName">Nothing opened</div>
+        <p class="hint">The scribe's first service — Open what is here to copy and explain. Then the copy, then the explain.</p>
+        <hr class="rl">
+        <button class="btn" id="dSample">Load Sample field</button>
+        <label class="file">Load Image ...<input type="file" id="dFile" accept="image/*" hidden></label>
+        <button class="btn acc" id="dFromFlo">From Floriate</button>
+        <p class="hint" style="opacity:.7">Powered by the <i style="color:var(--acc);font-style:normal">THOTH</i> maths-engine. The copy and the explain arrive in later phases.</p>
+      </aside>
+      <div class="plate dje-plate"><canvas id="dcv" width="512" height="512"></canvas></div>
+      <aside class="inspector" id="djeInspector">
+        <h2>Inspector</h2>
+        <div class="subtle">What is here to copy and explain.</div>
+        <div id="djeprops"></div>
+      </aside>
+    </div>
+  </main>
+
+  <div id="plinth">
+    <div id="plinthgrip" title="Drag to resize — down to the footer, up to open."></div>
+    <div class="band-clip">
+      <div id="plinthbar">
+        <span class="t">Erlic</span><span class="sub">— the log is the artifact. A slider is a line.</span>
+        <span class="grow"></span>
+        <span id="transport">
+          <button id="tStart" title="To the beginning — untake every step.">|◂</button>
+          <button id="tUntake" title="Untake: remove the last step and re-run.">◂ Untake</button>
+          <span class="step" id="tStep">step</span>
+          <button id="tRetake" title="Retake: put the step back.">Retake ▸</button>
+          <button id="tEnd" title="To the latest — retake every step.">▸|</button>
+        </span>
+        <button class="x" id="plinthToggle" title="If open, close. If closed, open to where you had it.">▾</button>
+      </div>
+      <div id="plinthbody">
+        <div id="erlicLog"></div>
+        <div class="erlic-prompt"><span class="caret">&gt;</span>
+          <input id="erlicIn" autocomplete="off" spellcheck="false"
+                 placeholder="notch 20 -- lift the wisp    ·    words · state · undo · new · reset"></div>
+        <div id="erlicSay"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="status">
+    <span class="say" id="say" title="Ready.">Ready.</span>
+    <span class="grow"></span>
+    <span class="facts" id="facts"></span>
+  </div>
+</div>
+
+<!-- the applet drawer (lozenge) and the Through Line menu share this element -->
+<div class="menu" id="tlmenu" style="left:10px"></div>
+<div class="menu" id="appmenu"></div>
+
+<!-- About — recast in Combwright Glaser. It hears Day, Dusk, Night through the theme tokens. -->
+<div id="aboutveil">
+  <div class="about-dlg" role="dialog" aria-modal="true" aria-label="About Combwright">
+    <div class="about-title">About Combwright.</div>
+    <div class="about-body">
+      <div class="about-icon"><span class="about-glyph"><i class="r">(</i><i class="g">|</i><i class="b">)</i></span></div>
+      <div class="about-text">
+        <div class="about-app">Combwright</div>
+        <div class="about-sub">the flow-solver</div>
+        <div class="about-ver" id="aboutVer">Version 0.44</div>
+        <hr class="about-rule">
+        <p class="about-desc">The maker combs the flowfield. The picture is the side effect.</p>
+        <p class="about-desc">Green is the straight and radial lay, blue the clockwise, red the counter — laid over true black.</p>
+        <p class="about-fine">Erlic — the log is the artifact.</p>
+        <p class="about-fine" id="aboutTL">Through Line — sailing solo.</p>
+      </div>
+    </div>
+    <div class="about-btnrow">
+      <button class="about-ok" id="aboutOK">OK</button>
+    </div>
+  </div>
+</div>
+
+<!-- Credits — separate from About, the honorable place for the lineage. -->
+<div id="creditsveil">
+  <div class="about-dlg" role="dialog" aria-modal="true" aria-label="Credits">
+    <div class="about-title">Credits.</div>
+    <div class="about-body">
+      <div class="about-icon"><span class="about-glyph"><i class="r">(</i><i class="g">|</i><i class="b">)</i></span></div>
+      <div class="about-text">
+        <div class="about-app">Combwright</div>
+        <div class="about-sub">and the instruments it stands among</div>
+        <hr class="about-rule">
+        <p class="about-desc"><b>THOTH</b>, the maths-engine, is built after <b>Thoth</b> — Paul Vigay's geometric-analysis tool for RISC OS, c. 2003: the tilted plate made square, the sacred-geometry overlays, the image sounded as tones.</p>
+        <p class="about-desc"><b>Paul Vigay</b>, 1964–2009. He taught us the plate, the overlay, and the singing of an image. The engine wakes only when it is coupled — the works remember what he taught.</p>
+        <p class="about-fine">Erlic · Glassitect · the Through Line yard · the Pup.</p>
+        <p class="about-fine" id="creditsPort">RISC OS · imaginary Thoth Port: —</p>
+      </div>
+    </div>
+    <div class="about-btnrow">
+      <button class="about-ok" id="creditsOK">OK</button>
+    </div>
+  </div>
+</div>
+
+<!-- the rails. one string names __tl, and this file reads it back. -->
+<script src="../__tl/throughline-yard.js"></script>
+<script>
+/* =====================================================================
+   Combwright host — the shell. Everything below stands without the yard.
+   ===================================================================== */
+(function () {
+  'use strict';
+  var CW_VERSION = '0.44';   // the one place the number lives — the titlebar wears no version, the About screen tells it
+  console.log('Combwright v' + CW_VERSION + ' — matte-free, floor #000000FF. Help ▸ About Combwright names the version and the credits.');
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return [].slice.call((r || document).querySelectorAll(s)); };
+
+  /* ---- the band, never silent ---- */
+  var sayEl = $('#say'), factsEl = $('#facts');
+  function say(s) { sayEl.textContent = s; sayEl.setAttribute('title', s); }
+  function facts(html) { factsEl.innerHTML = html; }
+
+  /* ---- storage, guarded (the preview sandbox may refuse it) ---- */
+  function keep(k, v) { try { localStorage.setItem('cw.' + k, JSON.stringify(v)); } catch (e) {} }
+  function recall(k, d) { try { var s = localStorage.getItem('cw.' + k); return s == null ? d : JSON.parse(s); } catch (e) { return d; } }
+
+  // ---- IndexedDB: the Flowerbox's durable store — bigger and sturdier than localStorage ----
+  var DB = null, DB_NAME = 'combwright', DB_VER = 1;   // named apart, though the origin is shared with the other applets
+  function idbOpen(){
+    return new Promise(function(res, rej){
+      if (DB) return res(DB);
+      if (!('indexedDB' in window)) return rej(new Error('no indexedDB'));
+      var rq = indexedDB.open(DB_NAME, DB_VER);
+      rq.onupgradeneeded = function(){ var db = rq.result;
+        if (!db.objectStoreNames.contains('gallery')) db.createObjectStore('gallery', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('sources')) db.createObjectStore('sources', { keyPath: 'id' });
+      };
+      rq.onsuccess = function(){ DB = rq.result; res(DB); };
+      rq.onerror = function(){ rej(rq.error); };
+    });
+  }
+  function idbAll(store){ return idbOpen().then(function(db){ return new Promise(function(res, rej){
+    var out = [], tx = db.transaction(store, 'readonly'), cur = tx.objectStore(store).openCursor();
+    cur.onsuccess = function(){ var c = cur.result; if (c){ out.push(c.value); c.continue(); } else res(out); };
+    cur.onerror = function(){ rej(cur.error); };
+  }); }); }
+  function idbPut(store, obj){ return idbOpen().then(function(db){ return new Promise(function(res, rej){
+    var tx = db.transaction(store, 'readwrite'); tx.objectStore(store).put(obj);
+    tx.oncomplete = function(){ res(); }; tx.onerror = function(){ rej(tx.error); };
+  }); }); }
+  function idbDel(store, key){ return idbOpen().then(function(db){ return new Promise(function(res, rej){
+    var tx = db.transaction(store, 'readwrite'); tx.objectStore(store).delete(key);
+    tx.oncomplete = function(){ res(); }; tx.onerror = function(){ rej(tx.error); };
+  }); }); }
+  var GALLERY_CAP = 500;   // IndexedDB is roomy; the Flowerbox rewards use
+
+  /* ---- the light : ONE writer of the fine (data-light) and the coarse (class) ---- */
+  var COARSE = { day: 'day', dusk: 'night', night: 'night' };  // what the yard is offered
+  function setLight(which) {
+    var b = document.body;
+    b.dataset.light = which;
+    b.classList.remove('day', 'night'); b.classList.add(COARSE[which]);
+    $$('.lamp').forEach(function (l) { l.classList.toggle('on', l.dataset.light === which); });
+    keep('light', which);
+    if (window.TL && TL.yard && TL.yard.relight) { try { TL.yard.relight(); } catch (e) {} }
+  }
+  $$('.lamp').forEach(function (l) {
+    l.addEventListener('click', function () { setLight(l.dataset.light); say('Light: ' + l.dataset.light + '.'); });
+  });
+
+  /* ---- the Views registry: ONE source. The tab strip and the View menu are both cast from it. ---- */
+  var VIEWS = [
+    { id:'intertwine',name:'Intertwine',sel:'#intertwineView',built:true,  toolbar:false, blurb:'Intertwine — pin, intercomprehend, entwine unto resolution.' },
+    { id:'floriate',  name:'Floriate',  sel:'.studio',        built:true,  toolbar:true,  blurb:'Floriate — comb the field.' },
+    { id:'flowerbox', name:'Flowerbox', sel:'#flowerboxView', built:true,  toolbar:false, blurb:'Flowerbox — click a cell to re-run it.' },
+    { id:'prophany',  name:'Prophany',  sel:'#prophanyView',  built:true,  toolbar:true,  blurb:'Prophany — the dark room. Press Play to measure silence.' },
+    { id:'djehuty',   name:'Djehuty',   sel:'#djehutyView',   built:true,  toolbar:false, blurb:'Djehuty — the scribe. Open what is here to copy and explain.' }
+  ];
+  var curView = 'floriate';
+  function viewById(id){ for (var i = 0; i < VIEWS.length; i++) if (VIEWS[i].id === id) return VIEWS[i]; return VIEWS[0]; }
+  function renderTabs(){
+    var tb = $('#tabbar'); if (!tb) return;
+    tb.innerHTML = VIEWS.map(function(v){
+      var tag = (v.id === 'flowerbox' && gallery.length) ? ' <s>' + gallery.length + '</s>' : (!v.built ? ' <s>soon</s>' : '');
+      return '<button class="tab' + (v.id === curView ? ' on' : '') + '" data-view="' + v.id + '">' + esc(v.name) + tag + '</button>';
+    }).join('');
+    $$('.tab', tb).forEach(function(t){ t.addEventListener('click', function(){ setView(t.dataset.view); }); });
+  }
+
+  /* ---- menus (the app's own; closed on outside click) ---- */
+  var appmenu = $('#appmenu'), tlmenu = $('#tlmenu');
+  var MENUS = {
+    file: [['Sample field', function(){ loadSample(); }], ['Load image…', function(){ $('#bFile').click(); }]],
+    edit: [
+      ['Untake', function(){ if (undoStack.length){ untake(); erlicSay('Untaken.'); } else erlicSay('Nothing to untake.'); }],
+      ['Retake', function(){ if (redoStack.length){ retake(); erlicSay('Retaken.'); } else erlicSay('Nothing to retake.'); }],
+      ['New — bare log', function(){ pushUndo(); erlicLog = ['section Piclet', 'load default']; applyErlic(); erlicSay('Cleared to bare. 2 lines.'); }],
+      ['Reset — Floriate log', function(){ pushUndo(); erlicLog = DEFAULT_LOG.slice(); applyErlic(); erlicSay('Reset to the standard Floriate log.'); }]
+    ],
+    view: VIEWS.map(function(v){ return [ v.name + (v.built ? '' : ' — soon'), function(){ setView(v.id); } ]; }),   // cast from the same registry
+    help: [['About Combwright…', function(){ openAbout(); }], ['Credits…', function(){ openCredits(); }]]
+  };
+  function closeMenus(){ appmenu.classList.remove('up'); tlmenu.classList.remove('up'); }
+  function openAppMenu(name, x){
+    appmenu.innerHTML = '';
+    (MENUS[name]||[]).forEach(function(item){
+      var b = document.createElement('b'); b.textContent = item[0];
+      b.onclick = function(){ closeMenus(); item[1](); };
+      appmenu.appendChild(b);
+    });
+    appmenu.style.left = x + 'px'; appmenu.classList.add('up');
+  }
+  $$('.menubar > button').forEach(function(btn){
+    btn.addEventListener('click', function(e){
+      var was = appmenu.classList.contains('up') && appmenu.dataset.name === btn.dataset.menu;
+      closeMenus();
+      if (!was) { appmenu.dataset.name = btn.dataset.menu; openAppMenu(btn.dataset.menu, btn.offsetLeft); }
+    });
+  });
+  $('#loz').addEventListener('click', function(e){
+    var up = tlmenu.classList.contains('up'); closeMenus();
+    if (!up) { tlmenu.classList.add('up'); }
+  });
+  document.addEventListener('click', function(e){
+    if (!e.target.closest('.menu') && !e.target.closest('.menubar') && e.target.id !== 'loz') closeMenus();
+  });
+
+  /* ---- the About dialog — Help ▸ About Combwright. The version lives here now, not in the titlebar. ---- */
+  function openAbout(){
+    var v = $('#aboutVer'); if (v) v.textContent = 'Version ' + CW_VERSION;
+    var n = (window.TL && TL.list && TL.list.length) || 0;
+    var tl = $('#aboutTL');
+    if (tl) tl.textContent = (window.TL && TL.yard)
+      ? ('Through Line — ' + n + ' applet' + (n === 1 ? '' : 's') + ' aboard.')
+      : 'Through Line — sailing solo.';
+    closeMenus();
+    var veil = $('#aboutveil'); if (veil){ veil.classList.add('on'); var ok = $('#aboutOK'); if (ok) ok.focus(); }
+  }
+  function closeAbout(){ var veil = $('#aboutveil'); if (veil) veil.classList.remove('on'); }
+  $('#aboutOK').addEventListener('click', closeAbout);
+  $('#aboutveil').addEventListener('click', function(e){ if (e.target.id === 'aboutveil') closeAbout(); });   // click the dimmed field to dismiss
+
+  /* ---- the Credits dialog — Help ▸ Credits, separate from About. The lineage, honoured. ---- */
+  function openCredits(){
+    var p = $('#creditsPort');
+    if (p){ var lit = (window.THOTH && THOTH.lit && THOTH.lit());
+      p.textContent = 'RISC OS · imaginary Thoth Port: ' + (lit ? 'Active. Message: ' + (window.PAUL_VIGAY ? PAUL_VIGAY.answer(THOTH.ask()) : 'I love you') : 'dark.'); }
+    closeMenus();
+    var veil = $('#creditsveil'); if (veil){ veil.classList.add('on'); var ok = $('#creditsOK'); if (ok) ok.focus(); }
+  }
+  function closeCredits(){ var veil = $('#creditsveil'); if (veil) veil.classList.remove('on'); }
+  if ($('#creditsOK')) $('#creditsOK').addEventListener('click', closeCredits);
+  if ($('#creditsveil')) $('#creditsveil').addEventListener('click', function(e){ if (e.target.id === 'creditsveil') closeCredits(); });
+  document.addEventListener('keydown', function(e){
+    if (e.key !== 'Escape') return;
+    if ($('#aboutveil').classList.contains('on')) closeAbout();
+    if ($('#creditsveil') && $('#creditsveil').classList.contains('on')) closeCredits();
+  });
+
+  /* =====================================================================
+     The Through Line — attach if the yard is here; say so if it is not.
+     ===================================================================== */
+  function throughline() {
+    if (window.TL && TL.yard && typeof TL.yard.attach === 'function') {
+      try {
+        TL.yard.attach({ menu: '#tlmenu', before: closeMenus, restore: true });
+        var n = (TL.list && TL.list.length) || (TL.yard.list && TL.yard.list().length) || 0;
+        var base = (TL.yard.layer && TL.yard.layer().base) || 40;
+        facts(n + ' aboard · band ' + base);
+        say(n ? 'Yard aboard — ' + n + ' applet' + (n === 1 ? '' : 's') + ' in the ◇ drawer.' : 'Yard aboard. The drawer is empty — no applets found.');
+      } catch (e) {
+        tlmenu.innerHTML = '<div class="none">yard error — ' + (e.message||e) + '</div>';
+        say('Yard present but attach threw: ' + (e.message || e));
+      }
+    } else {
+      tlmenu.innerHTML = '<div class="none">no yard aboard</div>';
+      facts('Standalone');
+      say('No yard: ../__tl/throughline-yard.js did not load. The studio still runs.');
+    }
+  }
+
+  // ---- the autoloader: find the stations without being told their names ----
+  // Tier 1: __tl/tl-list.php (the folder's own index, over http). Tier 2: __tl/stations.js
+  // (a manifest, works over file://). Tier 3: KNOWN, the names this file happens to know.
+  function bootYard() {
+    if (!(window.TL && TL.yard)) { throughline(); return; }
+    var ROOT  = (window.TL && TL.root) || '../__tl';
+    var KNOWN = ['background','butterdish','notepad','tex','safecracker','pond','nemos-bells'];
+    function grab(src){ return new Promise(function(d){ var s=document.createElement('script'); s.src=src; s.async=false; s.onload=s.onerror=function(){d();}; document.head.appendChild(s); }); }
+    function tagAll(names){ return new Promise(function(done){ var left=names.length; if(!left){done(names);return;} names.forEach(function(n){ var s=document.createElement('script'); s.src=ROOT+'/'+n+'/tl.js'; s.async=false; s.onload=s.onerror=function(){ if(--left===0) done(names); }; document.head.appendChild(s); }); }); }
+    function same(a,b){ return a.length===b.length && a.every(function(v,i){ return v===b[i]; }); }
+    var note=null, listed=null;
+    grab(ROOT + '/stations.js').then(function(){
+      listed = Array.isArray(window.TL_STATIONS) ? window.TL_STATIONS.slice() : null;
+      return fetch(ROOT + '/tl-list.php', {cache:'no-store'}).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
+    }).then(function(j){
+      var names;
+      if (Array.isArray(j) && j.length){ names = j; if (listed && !same(listed, j)) note = '__tl/stations.js is out of date. The folder says: ' + j.join(', '); }
+      else if (listed && listed.length){ names = listed; }
+      else { names = KNOWN; note = '__tl could not be read and has no manifest. Showing the applets this file knows by name.'; }
+      return tagAll(names);
+    }).catch(function(){ /* the loader itself faltered — still stand up */ }).then(function(){
+      throughline();
+      if (note) erlicSay(note);
+    });
+  }
+
+  // ---- Throughview + Glassitect: the surfaces are glass; --glass dials them all ----
+  var GROUNDED = false, manualGlass = 0;   // 0 = Quite-Opaque, 1 = As-Translucent-As-You-Can
+  function applyGlass(){
+    var eff = GROUNDED ? Math.max(manualGlass, 0.5) : manualGlass;   // when there is light below, let some through
+    document.body.style.setProperty('--glass', eff);
+  }
+  function setGlass(v){ manualGlass = Math.max(0, Math.min(1, v)); keep('glass', manualGlass); applyGlass(); }
+  document.addEventListener('tl-ground', function (e) {
+    GROUNDED = !!(e && e.detail && e.detail.on);
+    document.body.classList.toggle('tl-ground', GROUNDED);
+    applyGlass();
+    say(GROUNDED ? 'Throughview — the back of the room shows through the frosted surfaces.' : 'Throughview off — the field is solid again.');
+  });
+
+  /* =====================================================================
+     The solve — a real JS structure-tensor PREVIEW, in a Worker.
+     Same ticket the full pour will use. Falls back to main thread if a
+     Worker cannot be built (some sandboxes refuse Blob workers).
+     ===================================================================== */
+  /* The one source of truth for the solve. Stringified into the Worker, and
+     called directly on the main thread when a Worker cannot be built. It reads
+     the LAY (structure tensor) and colours by the lay's own TURNING — green
+     straight, blue clockwise, red counter — which is the flowbie law, at pixel
+     resolution. The full comb-render and CANCEL_FARMER_TRACKS are the pour. */
+  function solveCore(im, k) {
+    var W = im.width, H = im.height, a = im.data, N = W * H;
+    var g = new Float32Array(N), i, p, x, y, j;
+    for (i = 0, p = 0; i < N; i++, p += 4) g[i] = (0.2126 * a[p] + 0.7152 * a[p + 1] + 0.0722 * a[p + 2]) / 255;
+    function gauss(src, s) {
+      var r = Math.max(1, Math.round(3 * s)), kk = new Float32Array(2 * r + 1), sum = 0, ii;
+      for (ii = -r; ii <= r; ii++) { var v = Math.exp(-(ii * ii) / (2 * s * s)); kk[ii + r] = v; sum += v; }
+      for (ii = 0; ii < kk.length; ii++) kk[ii] /= sum;
+      var tmp = new Float32Array(N), out = new Float32Array(N), xx, yy, jj, acc;
+      for (yy = 0; yy < H; yy++) for (xx = 0; xx < W; xx++) { acc = 0; for (jj = -r; jj <= r; jj++) { var q = xx + jj; if (q < 0) q = -q; if (q >= W) q = 2 * W - 2 - q; acc += kk[jj + r] * src[yy * W + q]; } tmp[yy * W + xx] = acc; }
+      for (yy = 0; yy < H; yy++) for (xx = 0; xx < W; xx++) { acc = 0; for (jj = -r; jj <= r; jj++) { var q2 = yy + jj; if (q2 < 0) q2 = -q2; if (q2 >= H) q2 = 2 * H - 2 - q2; acc += kk[jj + r] * tmp[q2 * W + xx]; } out[yy * W + xx] = acc; }
+      return out;
+    }
+    var gOrig = g, gWork = g;               // gOrig = the photo (sandwich underlayer); gWork = what we solve on
+    if (k.flatten) {                        // CANCEL_WHEAT_LAPS, first cut: high-pass off the slow undulation
+      var _lo = gauss(g, 14.0), _hp = new Float32Array(N);
+      for (i = 0; i < N; i++) { var _v = g[i] - _lo[i] + 0.5; _hp[i] = _v < 0 ? 0 : _v > 1 ? 1 : _v; }
+      gWork = _hp;                          // the wisp's own texture now stands up off the terrain
+    }
+    var gx = new Float32Array(N), gy = new Float32Array(N);
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+      var xl = x > 0 ? x - 1 : 0, xr = x < W - 1 ? x + 1 : W - 1, yu = y > 0 ? y - 1 : 0, yd = y < H - 1 ? y + 1 : H - 1;
+      gx[y * W + x] = (gWork[y * W + xr] - gWork[y * W + xl]) * 0.5;
+      gy[y * W + x] = (gWork[yd * W + x] - gWork[yu * W + x]) * 0.5;
+    }
+    var s = k.sigma || 2.2, Jxx = new Float32Array(N), Jyy = new Float32Array(N), Jxy = new Float32Array(N);
+    for (i = 0; i < N; i++) { Jxx[i] = gx[i] * gx[i]; Jyy[i] = gy[i] * gy[i]; Jxy[i] = gx[i] * gy[i]; }
+    Jxx = gauss(Jxx, s); Jyy = gauss(Jyy, s); Jxy = gauss(Jxy, s);
+    var lay = new Float32Array(N), coh = new Float32Array(N);
+    for (i = 0; i < N; i++) {
+      lay[i] = 0.5 * Math.atan2(2 * Jxy[i], Jxx[i] - Jyy[i]) + Math.PI / 2;
+      var den = Jxx[i] + Jyy[i] + 1e-6;
+      coh[i] = Math.sqrt((Jxx[i] - Jyy[i]) * (Jxx[i] - Jyy[i]) + 4 * Jxy[i] * Jxy[i]) / den;
+    }
+    var ss = 0, cc = 0;
+    for (i = 0; i < N; i++) { ss += coh[i] * Math.sin(2 * lay[i]); cc += coh[i] * Math.cos(2 * lay[i]); }
+    var th0 = 0.5 * Math.atan2(ss, cc);
+    function wrap(delta) { return 0.5 * Math.atan2(Math.sin(2 * delta), Math.cos(2 * delta)); } // to (-pi/2, pi/2]
+    function hsv(h, sN, vN) {                       // h deg, s/v 0..1 -> [r,g,b] 0..1
+      h = ((h % 360) + 360) % 360;
+      var c = vN * sN, xx = c * (1 - Math.abs((h / 60) % 2 - 1)), m = vN - c, r, gg, b;
+      if (h < 60) { r = c; gg = xx; b = 0; } else if (h < 120) { r = xx; gg = c; b = 0; }
+      else if (h < 180) { r = 0; gg = c; b = xx; } else if (h < 240) { r = 0; gg = xx; b = c; }
+      else if (h < 300) { r = xx; gg = 0; b = c; } else { r = c; gg = 0; b = xx; }
+      return [r + m, gg + m, b + m];
+    }
+    var cohMin = k.cohMin, notch = (k.notch || 0) * Math.PI / 180, doNotch = notch > 0;   // the notch value is its own authority — no second switch
+    var F = (k.forces == null ? 0.9 : k.forces), O = (k.orig == null ? 0.35 : k.orig), TK = 12.0;
+    // TONE (the second extractor): ink = darks, Multiply; light = brights, Screen; over gray.
+    var tone = !!k.tone, INKT = 0.42, LITT = 0.60;                    // fixed input-range crop points
+    var inkS = (k.inkS == null ? 0.75 : k.inkS), litS = (k.litS == null ? 0.72 : k.litS);  // layer strengths
+    var tint = k.tint || 'none', floor = 0.0;                        // true black (#000000FF); the photo is the only backdrop
+    function cl01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+    function baseAt(lum) {
+      // Supercompositing dials the base from the floor (0) to the true photo (1)
+      var b = floor * (1 - O) + lum * O;
+      if (tone) {
+        var light = cl01((lum - LITT) / (1 - LITT)) * litS;           // brights isolated, at Light strength
+        var inkd  = cl01((INKT - lum) / INKT) * inkS;                 // darks isolated, at Ink strength
+        b = 1 - (1 - b) * (1 - light);                               // Screen the light
+        b = b * (1 - inkd);                                          // Multiply the ink
+      }
+      return b;
+    }
+    function tintRGB(b) {                                            // slip in the fuchsia (duotone the reconstruction)
+      if (tint === 'fuchsia') return [Math.pow(b, 0.7), b * b * 0.5, Math.pow(b, 0.72)];
+      return [b, b, b];
+    }
+    var out = new Uint8ClampedArray(N * 4), kept = 0;
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+      var i5 = y * W + x, p5 = i5 * 4;
+      var b0 = baseAt(gOrig[i5]), bc = tintRGB(b0);                  // the tonal/photo base, in colour
+      var masked = coh[i5] < cohMin;
+      if (!masked && doNotch) { var dd = Math.abs(wrap(lay[i5] - th0)); if (dd <= notch) masked = true; }
+      if (masked) { out[p5] = bc[0] * 255; out[p5 + 1] = bc[1] * 255; out[p5 + 2] = bc[2] * 255; out[p5 + 3] = 255; continue; }
+      var xl2 = x > 0 ? x - 1 : 0, xr2 = x < W - 1 ? x + 1 : W - 1, yu2 = y > 0 ? y - 1 : 0, yd2 = y < H - 1 ? y + 1 : H - 1;
+      var dLx = wrap(lay[y * W + xr2] - lay[y * W + xl2]) * 0.5;      // d(lay)/dx
+      var dLy = wrap(lay[yd2 * W + x] - lay[yu2 * W + x]) * 0.5;      // d(lay)/dy
+      var dirx = Math.cos(lay[i5]), diry = Math.sin(lay[i5]);
+      var turn = dirx * dLx + diry * dLy;                            // heading change along the flow = handedness
+      var t = Math.max(-1, Math.min(1, turn * TK)), at = Math.abs(t);
+      var hue = t < 0 ? 120 + (-t) * 90 : 120 - t * 120;             // continuous: green center, blue CW, red CCW
+      var sat = 0.45 + 0.55 * at;                                    // straight green calm; handed vivid
+      var tex = Math.hypot(gx[i5], gy[i5]);                          // local texture -> micro-variation, no flat fill
+      var val = Math.min(1, 0.34 + 0.72 * coh[i5] + 0.55 * tex);     // VALUE varies with coherence + texture = volume
+      var rgb = hsv(hue, sat, val);
+      // FORCES glass (the lay extractor) on top, at Compositing%.
+      var aB = Math.min(1, coh[i5] * (0.18 + 0.95 * at)), effA = aB * F;
+      out[p5]     = (bc[0] * (1 - effA) + rgb[0] * effA) * 255;
+      out[p5 + 1] = (bc[1] * (1 - effA) + rgb[1] * effA) * 255;
+      out[p5 + 2] = (bc[2] * (1 - effA) + rgb[2] * effA) * 255;
+      out[p5 + 3] = 255; kept++;
+    }
+    var ext = 0;
+    if (k.bang) {                                                   // go-bang v0: luminance stretch (HDR recurve is the pour)
+      var lo = 1e9, hi = -1e9, l6;
+      for (i = 0; i < N; i++) { l6 = 0.2126 * out[i * 4] + 0.7152 * out[i * 4 + 1] + 0.0722 * out[i * 4 + 2]; if (l6 > 1) { if (l6 < lo) lo = l6; if (l6 > hi) hi = l6; } }
+      if (hi > lo) { var sc = 255 / (hi - lo); ext = (sc - 1) * 100; for (i = 0; i < N; i++) for (var c6 = 0; c6 < 3; c6++) { var vv = out[i * 4 + c6]; if (vv > 1) out[i * 4 + c6] = (vv - lo) * sc; } }
+    }
+    return { out: out.buffer, W: W, H: H, cov: 100 * kept / N, th0: th0 * 180 / Math.PI, ext: ext, bang: !!k.bang };
+  }
+
+  var WORKER_SRC = solveCore.toString() + '\n' +
+    'self.onmessage=function(e){var d=e.data;var r=solveCore(d.image,d);r.ticket=d.ticket;self.postMessage(r,[r.out]);};';
+
+  var worker = null, ticket = 0, pending = {};
+  function ensureWorker() {
+    if (worker !== null) return worker;
+    try {
+      var blob = new Blob([WORKER_SRC], { type: 'text/javascript' });
+      worker = new Worker(URL.createObjectURL(blob));
+      worker.onmessage = function (e) { var cb = pending[e.data.ticket]; if (cb) { delete pending[e.data.ticket]; cb(e.data); } };
+      worker.onerror = function (ev) { say('Worker unavailable — solving on the main thread.'); worker = false; };
+    } catch (e) { worker = false; }
+    return worker;
+  }
+
+  var cv = $('#cv'), cx = cv.getContext('2d'), srcImage = null;
+
+  // ==========================================================================
+  // Erlic — a declaration language for image operations. The log is the artifact;
+  // the rail and the pipeline are both renderings of it. A slider is a line.
+  // ==========================================================================
+  var DEFAULT_LOG = [
+    'section Piclet',
+    'load default             -- the piclet on the black stage',
+    'section Knobs',
+    'slider coh 0 0.6 0.05    -- grain admittance',
+    'slider notch 0 45 0 deg  -- cut out non-forms',
+    'section Terrain',
+    'flatten off              -- high-pass undulations',
+    'section Compositing',
+    'slider forces 0 100 70 pct  -- recomb strength',
+    'slider super 0 100 0 pct    -- superimpose original',
+    'section Tone',
+    'tone on                  -- separately apply ink and light',
+    'slider light 0 100 72 pct',
+    'slider ink 0 100 0 pct',
+    'tint none                -- none, or fuchsia (duotone)',
+    'section Contrast',
+    'gobang off               -- maximise recomb colors'
+  ];
+  var erlicLog = null, state = null, undoStack = [];
+  var gallery = [];   // the Flowerbox: [{ id, ts, thumb(dataURL 64, program embedded), log:[...], src, srcLabel }]
+  var sources = {};   // the source pool: id -> downscaled dataURL, so a cell remembers the file it was laid on
+  var curSrc  = { id: 'sample', label: 'Sample field' };   // what is on the stage right now
+
+  function esc(s){ return String(s).replace(/[&<>]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]; }); }
+  function cap(s){ return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+  // a comment, as we Read it: Capitalized, and finished with a Period — we impute the Concept, though the typist was casual
+  function concept(s){ if (s == null || s === '') return s; s = cap(String(s).trim()); return /[.!?…:]$/.test(s) ? s : s + '.'; }
+  function toks(t){ return t.split(/\s+/).filter(Boolean); }
+  function splitWhy(line){ var i = line.indexOf(' -- '); return i >= 0 ? { text:line.slice(0,i).trim(), why:line.slice(i+4).trim() } : { text:line.trim(), why:null }; }
+  function parse(line){
+    var w = splitWhy(line), p = toks(w.text), v = (p[0] || '').toLowerCase();
+    if (v === '') return { v:'blank' };
+    if (v === 'section') return { v:'section', name:w.text.slice(8).trim(), why:w.why };
+    if (v === 'load')    return { v:'load', name:(p[1] || 'default'), why:w.why };
+    if (v === 'slider')  return { v:'slider', param:p[1], lo:+p[2], hi:+p[3], val:+p[4], unit:(p[5] || ''), why:w.why };
+    if (v === 'tracks')  return { v:'mode', name:'tracks', val:(p[1] || 'off'), why:w.why };
+    if (v === 'tint')    return { v:'mode', name:'tint', val:(p[1] || 'none'), why:w.why };
+    if (v === 'tone' || v === 'flatten' || v === 'gobang')
+      return { v:'mode', name:v, val:(p[1] == null ? true : (p[1] !== 'off' && p[1] !== '0' && p[1] !== 'false')), why:w.why };
+    return { v:'set', param:v, val:p[1], why:w.why };
+  }
+  // plan(log) is TOTAL: a bad line is a complaint beside the plan, never a throw.
+  function plan(lines){
+    var st = { order:[], sliders:{}, modes:{ tracks:'off', flatten:false, tone:true, tint:'none', gobang:false },
+               modeWhy:{}, source:'default', complaints:[] };
+    lines.forEach(function(line){
+      var s = parse(line);
+      if (s.v === 'blank') return;
+      if (s.v === 'section'){ st.order.push({ kind:'section', name:s.name }); }
+      else if (s.v === 'load'){ st.source = s.name; }
+      else if (s.v === 'slider'){
+        if (!s.param || isNaN(s.val)){ st.complaints.push('A slider needs: slider <name> <lo> <hi> <val>.'); return; }
+        st.sliders[s.param] = { lo:s.lo, hi:s.hi, val:Math.max(s.lo, Math.min(s.hi, s.val)), unit:s.unit, why:s.why };
+        st.order.push({ kind:'slider', param:s.param });
+      }
+      else if (s.v === 'mode'){
+        if (s.name === 'tracks') st.modes.tracks = (s.val === 'notch' ? 'notch' : 'off');
+        else if (s.name === 'tint') st.modes.tint = (s.val === 'fuchsia' ? 'fuchsia' : 'none');
+        else st.modes[s.name] = !!s.val;
+        st.modeWhy[s.name] = s.why;
+        st.order.push({ kind:'mode', name:s.name });
+      }
+      else if (s.v === 'set'){
+        var pr = s.param;
+        if (st.sliders[pr]){ var nv = parseFloat(s.val); if (!isNaN(nv)){ var sl = st.sliders[pr]; sl.val = Math.max(sl.lo, Math.min(sl.hi, nv)); } else st.complaints.push('"' + pr + '" wants a number.'); }
+        else if (pr in st.modes){ if (pr === 'tracks') st.modes.tracks = (s.val === 'notch' ? 'notch' : 'off'); else if (pr === 'tint') st.modes.tint = (s.val === 'fuchsia' ? 'fuchsia' : 'none'); else st.modes[pr] = (s.val !== 'off' && s.val !== '0' && s.val !== 'false' && s.val != null); }
+        else st.complaints.push('I do not have a control named "' + pr + '".');
+      }
+    });
+    return st;
+  }
+  function stParams(st){
+    var g = function(n,d){ return st.sliders[n] ? st.sliders[n].val : d; };
+    return { cohMin:g('coh',0.05), notch:g('notch',0), tracks:st.modes.tracks, flatten:st.modes.flatten,
+             forces:g('forces',70)/100, orig:g('super',0)/100, tone:st.modes.tone,
+             litS:g('light',72)/100, inkS:g('ink',0)/100, tint:st.modes.tint, bang:st.modes.gobang, sigma:2.2 };
+  }
+  function knobs(){ return stParams(state); }        // reads the plan, not the DOM
+
+  function findLine(pred){ for (var i = 0; i < erlicLog.length; i++){ if (pred(parse(erlicLog[i]))) return i; } return -1; }
+  function writeSlider(param, val, why){
+    var i = findLine(function(s){ return s.v === 'slider' && s.param === param; }); if (i < 0) return;
+    var s = parse(erlicLog[i]), w = (why != null ? why : s.why);   // a new reason overrides; else the reason travels
+    erlicLog[i] = 'slider ' + param + ' ' + s.lo + ' ' + s.hi + ' ' + val + (s.unit ? ' ' + s.unit : '') + (w ? ' -- ' + w : '');
+  }
+  function writeMode(name, val, why){
+    var i = findLine(function(s){ return s.v === 'mode' && s.name === name; });
+    var w = (why != null ? why : (i >= 0 ? parse(erlicLog[i]).why : null));
+    var word = (val === true ? 'on' : val === false ? 'off' : val);   // booleans speak the log's own vocabulary
+    var line = name + ' ' + word + (w ? ' -- ' + w : '');
+    if (i >= 0) erlicLog[i] = line; else erlicLog.push(line);
+  }
+  function writeLoad(name){
+    var i = findLine(function(s){ return s.v === 'load'; });
+    if (i >= 0){ var why = parse(erlicLog[i]).why; erlicLog[i] = 'load ' + name + (why ? ' -- ' + why : ''); } else erlicLog.unshift('load ' + name);
+  }
+  // ---- history: the transport scrubs a timeline of the whole log ----
+  // undoStack = states we can step BACK to; redoStack = states we stepped back FROM.
+  var redoStack = [];
+  function pushUndo(){ undoStack.push(erlicLog.slice()); if (undoStack.length > 120) undoStack.shift(); redoStack.length = 0; }  // a fresh act branches the timeline
+  function navApply(){ applyErlic(); }        // re-derive without pushing a new snapshot (applyErlic refreshes the transport)
+  function untake(){ if (!undoStack.length) return; redoStack.push(erlicLog.slice()); erlicLog = undoStack.pop(); navApply(); }
+  function retake(){ if (!redoStack.length) return; undoStack.push(erlicLog.slice()); erlicLog = redoStack.pop(); navApply(); }
+  function toStart(){ if (!undoStack.length) return; while (undoStack.length){ redoStack.push(erlicLog.slice()); erlicLog = undoStack.pop(); } navApply(); }
+  function toEnd(){ if (!redoStack.length) return; while (redoStack.length){ undoStack.push(erlicLog.slice()); erlicLog = redoStack.pop(); } navApply(); }
+  function updateTransport(){
+    var canBack = undoStack.length > 0, canFwd = redoStack.length > 0;
+    var b = function(id, on){ var e = $('#' + id); if (e) e.disabled = !on; };
+    b('tStart', canBack); b('tUntake', canBack); b('tRetake', canFwd); b('tEnd', canFwd);
+    var st = $('#tStep'); if (st){ st.textContent = redoStack.length ? ('−' + redoStack.length + ' step' + (redoStack.length > 1 ? 's' : '')) : 'step'; }
+  }
+  function reState(){ state = plan(erlicLog); }
+  function loadByName(name){
+    if (name === 'sample'){ loadSample(); return; }
+    var img = new Image();
+    if (name !== 'default') img.crossOrigin = 'anonymous';
+    img.onload = function(){ srcImage = img; rememberSource(img, name === 'default' ? 'default' : name); present(name === 'default' ? 'Default piclet.' : 'Loaded ' + name + '.'); };
+    img.onerror = function(){ if (name === 'default') loadSample(); else erlicSay('Cannot load "' + name + '" here.'); };
+    img.src = (name === 'default') ? '__resources/default.png' : name;
+  }
+
+  function currentImageData() {
+    // draw source (or synthetic) into an offscreen at working size, return ImageData
+    var WS = 320;
+    var off = document.createElement('canvas'); off.width = off.height = WS;
+    var oc = off.getContext('2d');
+    if (srcImage) {
+      // cover-fit into square
+      var s = Math.max(WS / srcImage.width, WS / srcImage.height);
+      var w = srcImage.width * s, h = srcImage.height * s;
+      oc.drawImage(srcImage, (WS - w) / 2, (WS - h) / 2, w, h);
+    } else {
+      drawSynthetic(oc, WS);
+    }
+    return oc.getImageData(0, 0, WS, WS);
+  }
+
+  var solving = false, again = false;
+  function solve() {
+    if (solving) { again = true; return; }
+    solving = true;
+    var k = knobs(), im = currentImageData();
+    say('Solving — reading the lay…');
+    var t = ++ticket;
+    var done = function (res) {
+      var id = new ImageData(new Uint8ClampedArray(res.out), res.W, res.H);
+      // paint to the visible canvas at its size
+      var tmp = document.createElement('canvas'); tmp.width = res.W; tmp.height = res.H;
+      tmp.getContext('2d').putImageData(id, 0, 0);
+      cx.imageSmoothingEnabled = false;
+      cx.clearRect(0, 0, cv.width, cv.height);
+      cx.drawImage(tmp, 0, 0, cv.width, cv.height);
+      var b = res.bang ? ' · <span class="boosted">Boosted +' + res.ext.toFixed(0) + '%</span>' : '';
+      facts('Coverage ' + res.cov.toFixed(0) + '% · Dominant ' + res.th0.toFixed(0) + '°' + b +
+            ' · <span style="opacity:.7">Preview</span>');
+      say('Solved (preview). ' + (k.notch > 0
+          ? 'Notch ' + k.notch + '° — the bandana is on.'
+          : 'Coh min ' + k.cohMin.toFixed(2) + '.'));
+      lastStats = { cov: res.cov, th0: res.th0, ext: res.ext, bang: res.bang };
+      updateInspector();
+      solving = false;
+      if (again) { again = false; solve(); }
+    };
+    pending[t] = done;
+    var w = ensureWorker();
+    if (w) {
+      w.postMessage({ ticket: t, image: im, cohMin: k.cohMin, notch: k.notch, tracks: k.tracks, flatten: k.flatten, forces: k.forces, orig: k.orig, tone: k.tone, inkS: k.inkS, litS: k.litS, tint: k.tint, bang: k.bang, sigma: k.sigma });
+    } else {
+      // main-thread fallback: the same function the worker runs, called directly.
+      setTimeout(function () { var r = solveCore(im, k); r.ticket = t; var cb = pending[t]; if (cb) { delete pending[t]; cb(r); } }, 0);
+    }
+  }
+
+  /* ---- a synthetic laid field, so the studio has something to solve with zero assets ---- */
+  function drawSynthetic(oc, N) {
+    var img = oc.createImageData(N, N), d = img.data, cxN = N / 2, cyN = N / 2;
+    for (var y = 0; y < N; y++) for (var x = 0; x < N; x++) {
+      var dx = x - cxN, dy = y - cyN, r = Math.hypot(dx, dy) + 1e-6, ang = Math.atan2(dy, dx);
+      // a swirl inside, straight rows outside — combed grain modulated by a fine ripple
+      var swirl = ang + r * 0.03, rows = y * 0.20;
+      var t = r < N * 0.32 ? swirl : rows;
+      var v = 0.5 + 0.5 * Math.sin(t * 6.0) * Math.exp(-r / (N * 0.9));
+      v = Math.min(1, Math.max(0, v * 0.8 + 0.12));
+      var p = (y * N + x) * 4, g = (v * 255) | 0;
+      d[p] = d[p + 1] = d[p + 2] = g; d[p + 3] = 255;
+    }
+    oc.putImageData(img, 0, 0);
+  }
+  function paintSource() {
+    cx.imageSmoothingEnabled = true;
+    cx.clearRect(0, 0, cv.width, cv.height);
+    if (srcImage) {
+      var s = Math.max(cv.width / srcImage.width, cv.height / srcImage.height);
+      var w = srcImage.width * s, h = srcImage.height * s;
+      cx.drawImage(srcImage, (cv.width - w) / 2, (cv.height - h) / 2, w, h);
+    } else {
+      var off = document.createElement('canvas'); off.width = off.height = 320;
+      drawSynthetic(off.getContext('2d'), 320);
+      cx.drawImage(off, 0, 0, cv.width, cv.height);
+    }
+  }
+  // show the raw input FIRST, then let the transforms make sense
+  function present(msg) {
+    var rn = $('#railImgName'); if (rn) rn.textContent = (curSrc && curSrc.label) || 'Sample field';
+    paintSource(); if (msg) say(msg);
+    setTimeout(solve, 450);
+  }
+  function loadSample() { srcImage = null; curSrc = { id: 'sample', label: 'Sample field' }; keep('lastSrc', curSrc); present('Sample field laid — original. It solves in a moment.'); }
+
+  /* ---- load an image from disk — and if the PNG carries an Erlic program, run it ---- */
+  $('#bFile').addEventListener('change', function (e) {
+    var f = e.target.files && e.target.files[0]; if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var prog = null;
+      try { if (f.type === 'image/png' || /\.png$/i.test(f.name)) prog = pngReadProgram(new Uint8Array(reader.result)); } catch (er){ prog = null; }
+      var img = new Image();
+      img.onload = function () {
+        srcImage = img; rememberSource(img, f.name);
+        if (prog){ runProgramText(prog, f.name, true); }   // the PNG carried a program — run it on this image
+        else { pushUndo(); writeLoad(f.name); reState(); renderRail(); renderLog(); keep('erlic', erlicLog); present('Loaded ' + f.name + ' — original.'); }
+      };
+      img.onerror = function () { say('Could not read ' + f.name + '.'); };
+      img.src = URL.createObjectURL(f);
+    };
+    reader.onerror = function () { say('Could not read ' + f.name + '.'); };
+    reader.readAsArrayBuffer(f);
+  });
+
+  /* ---- known plates (works only when served; degrades quietly) ---- */
+  var KNOWN = ['__resources/default.png','__resources/piclet-wheat.webp','__resources/piclet-examples.png'];
+  (function fillPics(){
+    var sel = $('#bPics');
+    KNOWN.forEach(function(p){ var o=document.createElement('option'); o.value=p; o.textContent=p.split('/').pop(); sel.appendChild(o); });
+    sel.addEventListener('change', function(){
+      var p = sel.value; if(!p) return;
+      var img = new Image(); img.crossOrigin='anonymous';
+      img.onload=function(){ srcImage=img; rememberSource(img, p.split('/').pop()); pushUndo(); writeLoad(p); reState(); renderRail(); renderLog(); keep('erlic', erlicLog); present('Loaded '+p+' — original.'); };
+      img.onerror=function(){ say('Cannot load '+p+' here (only when served from webroot).'); };
+      img.src = p;
+    });
+  })();
+
+  /* ---- knob wiring : live, debounced ---- */
+  var deb = null;
+  var deb2 = null;
+  function reSolve(){ clearTimeout(deb2); deb2 = setTimeout(solve, 90); }
+  function applyErlic(){ reState(); renderRail(); renderLog(); updateInspector(); updateTransport(); keep('erlic', erlicLog); reSolve(); }
+  function unitDisp(s){ return s.unit === 'pct' ? s.val + '%' : s.unit === 'deg' ? s.val + '°' : ('' + s.val); }
+
+  // ---- render the rail FROM the plan (a slider is a rendering of its line) ----
+  // the rail is a Property Sheet: name and value on one line, a slim control, a terse caption. No bulky headers.
+  var RLABEL = { light:'Light (screen)', ink:'Ink (multiply)' };
+  function rlabel(p){ return RLABEL[p] || cap(p); }
+  // the rail's captions are the user's own short revisions — fixed, so they win over any saved log's older reason.
+  // A key present with '' means: no caption. A key absent means: fall back to the log's own reason.
+  var BLURB = { coh:'Grain admittance.', notch:'Cut out non-forms.', flatten:'High-pass undulations.',
+                forces:'Recomb strength.', super:'Superimpose original.', tone:'Separately apply ink and light.',
+                light:'', ink:'', tint:'None, or fuchsia (duotone).', gobang:'Maximise recomb colors.' };
+  function railCap(param, why){ var c = (param in BLURB) ? BLURB[param] : (why ? concept(why) : ''); return c ? '<p class="pr-d">' + esc(c) + '</p>' : ''; }
+  function renderRail(){
+    var el = $('#railctl'); if (!el) return;
+    var html = '', seen = false;
+    state.order.forEach(function(o){
+      if (o.kind === 'section'){
+        if (o.name === 'Piclet') return;              // the source block is the hardcoded head
+        if (seen) html += '<hr class="rl">';          // a thin rule between groups, not a header
+        seen = true; return;
+      }
+      if (o.kind === 'slider'){
+        var s = state.sliders[o.param];
+        var step = (s.unit === 'pct' || s.unit === 'deg') ? 1 : (s.hi <= 1 ? 0.01 : 1);
+        html += '<div class="pr">'
+              + '<div class="pr-h"><span class="pr-n">' + esc(rlabel(o.param)) + '</span><span class="pr-v" data-v="' + o.param + '">' + unitDisp(s) + '</span></div>'
+              + '<input type="range" class="e-sl" data-p="' + o.param + '" min="' + s.lo + '" max="' + s.hi + '" step="' + step + '" value="' + s.val + '">'
+              + railCap(o.param, s.why)
+              + '</div>';
+        return;
+      }
+      if (o.kind === 'mode'){
+        var n = o.name, why = state.modeWhy[n];
+        if (n === 'tracks'){ return; }   // folded into the notch slider — no second authority
+        if (n === 'tint'){
+          html += '<div class="pr"><div class="pr-h"><span class="pr-n">Tint</span>'
+                + '<select class="e-mode pr-sel" data-m="tint">'
+                + '<option value="none"' + (state.modes.tint === 'none' ? ' selected' : '') + '>None</option>'
+                + '<option value="fuchsia"' + (state.modes.tint === 'fuchsia' ? ' selected' : '') + '>Fuchsia</option>'
+                + '</select></div>'
+                + railCap('tint', why) + '</div>';
+        } else {
+          html += '<div class="pr"><div class="pr-h"><span class="pr-n">' + esc(rlabel(n)) + '</span>'
+                + '<input type="checkbox" class="e-chk pr-chk" data-m="' + n + '"' + (state.modes[n] ? ' checked' : '') + '></div>'
+                + railCap(n, why) + '</div>';
+        }
+      }
+    });
+    el.innerHTML = html;
+    $$('.e-sl', el).forEach(function(inp){
+      inp.addEventListener('input', function(){
+        var pr = inp.dataset.p, val = parseFloat(inp.value);
+        writeSlider(pr, val); reState();
+        var span = el.querySelector('[data-v="' + pr + '"]'); if (span) span.textContent = unitDisp(state.sliders[pr]);
+        renderLog(); updateInspector(); keep('erlic', erlicLog); reSolve();   // no rail rebuild mid-drag
+      });
+    });
+    $$('.e-mode', el).forEach(function(sel){ sel.addEventListener('change', function(){ writeMode(sel.dataset.m, sel.value); applyErlic(); }); });
+    $$('.e-chk', el).forEach(function(chk){ chk.addEventListener('change', function(){ writeMode(chk.dataset.m, chk.checked ? 'on' : 'off'); applyErlic(); }); });
+  }
+
+  // ---- render the log (the artifact) into the plinth ----
+  function renderLog(){
+    var el = $('#erlicLog'); if (!el) return;
+    var html = erlicLog.map(function(line, i){
+      var s = parse(line), w = splitWhy(line);
+      var no = '<span class="lnno">' + String(i + 1).padStart(2, '0') + '</span>';   // two-char address, in blue; the user need never type it
+      if (s.v === 'section') return '<div class="ln sec">' + no + esc(s.name) + '</div>';
+      var verb = toks(w.text)[0] || '', rest = esc(w.text).replace(esc(verb), '<span class="verb">' + esc(verb) + '</span>');
+      return '<div class="ln">' + no + rest + (w.why ? ' <span class="why">-- ' + esc(concept(w.why)) + '</span>' : '') + '</div>';
+    }).join('');
+    if (state.complaints.length) html += state.complaints.map(function(c){ return '<div class="ln cmp">' + esc(c) + '</div>'; }).join('');
+    el.innerHTML = html; el.scrollTop = el.scrollHeight;
+  }
+  function erlicSay(s){ var el = $('#erlicSay'); if (el) el.textContent = s; }
+
+  // ---- the Erlic prompt: short bytes, with comment ----
+  function runErlic(line){
+    var t = line.trim(); if (!t) return;
+    var lc = t.toLowerCase();
+    if (lc === 'words' || lc === '?' || lc === 'help'){ erlicSay('verbs: load · slider · tracks · tint · tone · flatten · gobang, or a bare control (e.g. notch 20). acts: words · state · undo · new · reset · run · glass 0–100.'); return; }
+    if (lc === 'state'){ var n = state.order.filter(function(o){ return o.kind === 'slider'; }).length; erlicSay(erlicLog.length + ' lines · ' + n + ' sliders · source ' + state.source + ' · ' + state.complaints.length + ' complaint(s).'); return; }
+    if (lc === 'undo' || lc === 'untake'){ if (undoStack.length){ untake(); erlicSay('Untaken.'); } else erlicSay('Nothing to untake.'); return; }
+    if (lc === 'redo' || lc === 'retake'){ if (redoStack.length){ retake(); erlicSay('Retaken.'); } else erlicSay('Nothing to retake.'); return; }
+    if (lc === 'new' || lc === 'clear'){ pushUndo(); erlicLog = ['section Piclet', 'load default']; applyErlic(); erlicSay('Cleared to bare. 2 lines.'); return; }
+    if (lc === 'reset'){ pushUndo(); erlicLog = DEFAULT_LOG.slice(); applyErlic(); erlicSay('Reset to the standard Floriate log.'); return; }
+    if (lc === 'run'){ solve(); erlicSay('Re-derived.'); return; }
+    if (toks(lc)[0] === 'glass'){ var gv = toks(lc)[1];
+      if (gv == null){ erlicSay('Glass is at ' + Math.round(manualGlass * 100) + '%. Say "glass 0" for solid, "glass 100" for as-translucent-as-can-be.'); return; }
+      var gn = parseFloat(gv); if (isNaN(gn)){ erlicSay('"glass" wants a number, 0 to 100.'); return; }
+      setGlass(gn / 100); erlicSay('Glass at ' + Math.round(manualGlass * 100) + '% — the surfaces ' + (manualGlass ? 'frost over what is below.' : 'are solid.')); return; }
+    var s = parse(t);
+    if (s.v === 'set'){
+      if (state.sliders[s.param]){ var sl = state.sliders[s.param], nv = parseFloat(s.val); if (isNaN(nv)){ erlicSay('"' + s.param + '" wants a number.'); return; } pushUndo(); writeSlider(s.param, Math.max(sl.lo, Math.min(sl.hi, nv)), s.why); applyErlic(); erlicSay(cap(s.param) + ' is ' + unitDisp(state.sliders[s.param]) + '.'); }
+      else if (s.param in state.modes){ pushUndo(); writeMode(s.param, s.val, s.why); applyErlic(); erlicSay(cap(s.param) + ' is ' + state.modes[s.param] + '.'); }
+      else erlicSay('I do not have a control named "' + s.param + '". Try: words.');
+      return;
+    }
+    if (s.v === 'mode'){ pushUndo(); writeMode(s.name, s.val, s.why); applyErlic(); erlicSay(cap(s.name) + ' is ' + state.modes[s.name] + '.'); return; }
+    if (s.v === 'slider'){ if (!s.param || isNaN(s.val)){ erlicSay('A slider needs: slider <name> <lo> <hi> <val>.'); return; } pushUndo(); erlicLog.push(t); applyErlic(); erlicSay('Declared ' + s.param + '.'); return; }
+    if (s.v === 'section'){ pushUndo(); erlicLog.push(t); applyErlic(); return; }
+    if (s.v === 'load'){ pushUndo(); writeLoad(s.name); reState(); renderRail(); renderLog(); keep('erlic', erlicLog); loadByName(s.name); erlicSay('Loading ' + s.name + '.'); return; }
+    erlicSay('I do not know the word "' + (toks(t)[0] || '') + '". Try: words.');
+  }
+  $('#erlicIn').addEventListener('keydown', function(e){ if (e.key === 'Enter'){ runErlic(this.value); this.value = ''; } });
+
+  // ---- the plinth (S): drag to size, OR single-click the grip to pop it out to the footer and back to where it was ----
+  var plinthH = recall('plinthH', 200), plinthLast = recall('plinthLast', 200);
+  function applyPlinthH(){ $('#plinth').style.height = plinthH + 'px'; $('#plinthToggle').textContent = (plinthH > 48 ? '▾' : '▴'); }
+  function popPlinth(){                                  // Pop! out (flush to the footer) — Pop! in (to where it had been)
+    if (plinthH > 48){ plinthLast = plinthH; keep('plinthLast', plinthLast); plinthH = 0; }
+    else { plinthH = plinthLast || 200; }
+    keep('plinthH', plinthH); applyPlinthH();
+  }
+  applyPlinthH();
+  $('#plinthToggle').addEventListener('click', popPlinth);
+  $('#tStart').addEventListener('click', toStart);
+  $('#tUntake').addEventListener('click', untake);
+  $('#tRetake').addEventListener('click', retake);
+  $('#tEnd').addEventListener('click', toEnd);
+  (function(){ var g = $('#plinthgrip'), pl = $('#plinth'), drag = false, moved = false, sy = 0, sh = 0;
+    g.addEventListener('mousedown', function(e){ drag = true; moved = false; sy = e.clientY; sh = pl.getBoundingClientRect().height; pl.classList.add('nudging'); document.body.classList.add('app-grabbing'); e.preventDefault(); });
+    addEventListener('mousemove', function(e){ if (!drag) return; if (Math.abs(e.clientY - sy) > 3) moved = true; plinthH = Math.max(0, Math.min(window.innerHeight * 0.7, sh + (sy - e.clientY))); pl.style.height = plinthH + 'px'; });
+    addEventListener('mouseup', function(){ if (!drag) return; drag = false; pl.classList.remove('nudging'); document.body.classList.remove('app-grabbing');
+      if (!moved){ popPlinth(); }                        // a click, not a drag → pop out/in
+      else { if (plinthH > 48){ plinthLast = plinthH; keep('plinthLast', plinthLast); } keep('plinthH', plinthH); applyPlinthH(); } });
+  })();
+
+  // ---- the N separator: the North stack (tabs + toolbar) folds up under the menu bar. Never past its own content — no giant voids. ----
+  var NORTH_MAX = 78;   // recomputed from content
+  function measureNorth(){ var a = $('#tabbar'), b = $('#toolbar'); if (a && b){ var h = Math.round(a.getBoundingClientRect().height + b.getBoundingClientRect().height); if (h > 0) NORTH_MAX = h; } return NORTH_MAX; }
+  var northH = recall('northH', null), northLast = recall('northLast', null);
+  function applyNorth(){ $('#north').style.height = (northH == null ? NORTH_MAX : Math.min(northH, NORTH_MAX)) + 'px'; }
+  function popNorth(){ var cur = (northH == null ? NORTH_MAX : northH);
+    if (cur > 6){ northLast = cur; keep('northLast', northLast); northH = 0; } else { northH = northLast || NORTH_MAX; }
+    keep('northH', northH); applyNorth();
+  }
+  measureNorth(); applyNorth();
+  (function(){ var g = $('#ngrip'), nn = $('#north'), drag = false, moved = false, sy = 0, sh = 0;
+    g.addEventListener('mousedown', function(e){ drag = true; moved = false; sy = e.clientY; sh = nn.getBoundingClientRect().height; measureNorth(); nn.classList.add('nudging'); document.body.classList.add('app-grabbing'); e.preventDefault(); });
+    addEventListener('mousemove', function(e){ if (!drag) return; if (Math.abs(e.clientY - sy) > 3) moved = true; northH = Math.max(0, Math.min(NORTH_MAX, sh + (e.clientY - sy))); nn.style.height = northH + 'px'; });   // pull down to reveal, up to fold — capped at content
+    addEventListener('mouseup', function(){ if (!drag) return; drag = false; nn.classList.remove('nudging'); document.body.classList.remove('app-grabbing');
+      if (!moved){ popNorth(); }
+      else { if (northH > 6){ northLast = northH; keep('northLast', northLast); } keep('northH', northH); } });
+  })();
+
+  // ---- West and East grips: widen the controls or the inspector, and remember it ----
+  var railW = recall('railw', 248), inspW = recall('inspw', 264), root = document.documentElement;
+  function applyCols(){ root.style.setProperty('--railw', railW + 'px'); root.style.setProperty('--inspw', inspW + 'px'); }
+  applyCols();
+  // one factory, so West and East are identical in function; edge is the only difference (which way "wider" points)
+  var COL_MIN = 150, COL_MAX = 560;
+  function mkColGrip(id, edge, get, set, key){
+    var g = $('#' + id); if (!g) return; var drag = false, sx = 0, sw = 0;
+    g.addEventListener('mousedown', function(e){ drag = true; sx = e.clientX; sw = get(); document.body.classList.add('app-grabbing'); e.preventDefault(); });
+    addEventListener('mousemove', function(e){ if (!drag) return; set(Math.max(COL_MIN, Math.min(COL_MAX, sw + (e.clientX - sx) * edge))); applyCols(); });
+    addEventListener('mouseup', function(){ if (drag){ drag = false; document.body.classList.remove('app-grabbing'); keep(key, get()); } });
+  }
+  mkColGrip('wgrip',  1, function(){ return railW; }, function(v){ railW = v; }, 'railw');
+  mkColGrip('egrip', -1, function(){ return inspW; }, function(v){ inspW = v; }, 'inspw');
+
+  $('#bSolve').addEventListener('click', solve);
+  $('#bSample').addEventListener('click', function(){ pushUndo(); writeLoad('sample'); reState(); renderRail(); renderLog(); loadSample(); });
+  function resetKnobs(){ pushUndo(); erlicLog = DEFAULT_LOG.slice(); applyErlic(); say('Reset to the standard Floriate log — light upon black.'); }
+
+  // ---- source memory: a cell remembers the file it was laid on ----
+  function hashStr(s){ var h = 5381, i = s.length; while (i) h = (h * 33) ^ s.charCodeAt(--i); return (h >>> 0).toString(36); }
+  function downscaleURL(img, max){
+    var s = Math.min(1, max / Math.max(img.width, img.height));
+    var w = Math.max(1, Math.round(img.width * s)), h = Math.max(1, Math.round(img.height * s));
+    var c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h);
+    try { return c.toDataURL('image/jpeg', 0.85); } catch (e){ return null; }
+  }
+  function rememberSource(img, label){
+    var url = downscaleURL(img, 640);
+    if (!url){ curSrc = { id: 'ext:' + hashStr(label + Date.now()), label: label }; keep('lastSrc', null); return; }   // cross-origin: pixels sealed, cannot remember
+    var id = 'file:' + hashStr(url);
+    sources[id] = url; idbPut('sources', { id: id, url: url }).catch(function(){});   // durable in IndexedDB
+    curSrc = { id: id, label: label }; keep('lastSrc', curSrc);   // Reload returns here
+  }
+  function loadStoredSource(url, label){
+    var img = new Image();
+    img.onload = function(){ srcImage = img; curSrc = { id: 'file:' + hashStr(url), label: label || 'image' }; sources[curSrc.id] = url; keep('lastSrc', curSrc); present('Loaded ' + (label || 'image') + ' — original.'); };
+    img.onerror = function(){ say('Could not read the remembered image.'); };
+    img.src = url;
+  }
+  // Reload should land the user back in their last picture. The pixels already live in the sources pool.
+  function restoreSource(){
+    var last = recall('lastSrc', null);
+    if (!last || !last.id) return false;
+    if (last.id === 'sample'){ loadSample(); return true; }
+    if (/^file:/.test(last.id) && sources[last.id]){ loadStoredSource(sources[last.id], last.label); return true; }
+    return false;
+  }
+
+  // ---- the program, embedded in the PNG itself: a tEXt chunk, nicely labeled. Linebreaks survive intact. ----
+  var CRC_T = (function(){ var t = new Uint32Array(256); for (var n = 0; n < 256; n++){ var c = n; for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } return t; })();
+  function crc32(bytes){ var c = 0xFFFFFFFF; for (var i = 0; i < bytes.length; i++) c = CRC_T[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+  function b64bytes(b64){ var bin = atob(b64), a = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
+  function bytesB64(a){ var s = ''; for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
+  var ERLIC_KEY = 'Erlic';   // the metablock's label
+  function pngEmbed(dataURL, text){
+    if (dataURL.indexOf('data:image/png') !== 0) return dataURL;
+    var png = b64bytes(dataURL.split(',')[1]);
+    // tEXt payload: keyword \0 text (Latin-1; newlines kept as 0x0A)
+    var kw = ERLIC_KEY, pay = [];
+    for (var i = 0; i < kw.length; i++) pay.push(kw.charCodeAt(i) & 0xFF);
+    pay.push(0);
+    for (var j = 0; j < text.length; j++){ var c = text.charCodeAt(j); pay.push(c > 0xFF ? 0x3F : c); }
+    var typed = new Uint8Array(4 + pay.length);
+    typed[0] = 0x74; typed[1] = 0x45; typed[2] = 0x58; typed[3] = 0x74;   // 'tEXt'
+    typed.set(pay, 4);
+    var crc = crc32(typed), len = pay.length;
+    var chunk = new Uint8Array(12 + pay.length);
+    chunk[0] = (len >>> 24) & 0xFF; chunk[1] = (len >>> 16) & 0xFF; chunk[2] = (len >>> 8) & 0xFF; chunk[3] = len & 0xFF;
+    chunk.set(typed, 4);
+    var o = 8 + pay.length;
+    chunk[o] = (crc >>> 24) & 0xFF; chunk[o+1] = (crc >>> 16) & 0xFF; chunk[o+2] = (crc >>> 8) & 0xFF; chunk[o+3] = crc & 0xFF;
+    // find IEND (last chunk) and insert before its 4-byte length field
+    var idx = -1;
+    for (var p = png.length - 8; p >= 0; p--){ if (png[p] === 0x49 && png[p+1] === 0x45 && png[p+2] === 0x4E && png[p+3] === 0x44){ idx = p - 4; break; } }
+    if (idx < 0) return dataURL;
+    var out = new Uint8Array(png.length + chunk.length);
+    out.set(png.subarray(0, idx), 0); out.set(chunk, idx); out.set(png.subarray(idx), idx + chunk.length);
+    return 'data:image/png;base64,' + bytesB64(out);
+  }
+  function pngReadProgram(bytes){
+    // scan chunks for a tEXt whose keyword is ERLIC_KEY; return its text (Latin-1) or null
+    if (bytes.length < 8) return null;
+    var p = 8;
+    while (p + 8 <= bytes.length){
+      var len = (bytes[p]<<24 | bytes[p+1]<<16 | bytes[p+2]<<8 | bytes[p+3]) >>> 0;
+      var t0 = bytes[p+4], t1 = bytes[p+5], t2 = bytes[p+6], t3 = bytes[p+7];
+      var dstart = p + 8;
+      if (t0 === 0x74 && t1 === 0x45 && t2 === 0x58 && t3 === 0x74){   // tEXt
+        var end = dstart + len, z = dstart, kw = '';
+        while (z < end && bytes[z] !== 0){ kw += String.fromCharCode(bytes[z]); z++; }
+        if (kw === ERLIC_KEY){ var txt = ''; for (var q = z + 1; q < end; q++) txt += String.fromCharCode(bytes[q]); return txt; }
+      }
+      if (t0 === 0x49 && t1 === 0x45 && t2 === 0x4E && t3 === 0x44) break;   // IEND
+      p = dstart + len + 4;   // skip data + crc
+    }
+    return null;
+  }
+  function runProgramText(text, label, keepSource){
+    var lines = text.replace(/\r\n/g, '\n').split('\n');   // linebreaks are the structure
+    pushUndo(); erlicLog = lines;
+    reState(); renderRail(); renderLog(); updateInspector(); updateTransport(); keep('erlic', erlicLog);
+    setView('floriate');
+    if (keepSource){ present('Ran the embedded program from ' + label + ' — on this image.'); }   // use the dropped image as the source
+    else { loadByName(state.source); say('Ran the embedded program' + (label ? ' from ' + label : '') + '.'); }
+  }
+
+  // ---- the Flowerbox: snapshot the field to a 64px cell that carries its own program ----
+  function snapshot(){
+    var cv = $('#cv'); if (!cv){ return; }
+    var t = document.createElement('canvas'); t.width = t.height = 64;
+    var c = t.getContext('2d'); c.imageSmoothingEnabled = true;
+    c.fillStyle = '#000'; c.fillRect(0, 0, 64, 64);
+    c.drawImage(cv, 0, 0, 64, 64);
+    var thumb;
+    try { thumb = t.toDataURL('image/png'); }
+    catch (e){ say('Cannot snapshot here — the source image is cross-origin, so its pixels are sealed. Served from your disk it snapshots fine.'); return; }
+    thumb = pngEmbed(thumb, erlicLog.join('\n'));   // the cell PNG carries its own program, in the Erlic metablock
+    var snap = { id: Date.now(), ts: Date.now(), thumb: thumb, log: erlicLog.slice(), src: curSrc.id, srcLabel: curSrc.label };
+    gallery.unshift(snap);
+    idbPut('gallery', snap).catch(function(){ say('The Flowerbox store hiccuped — the cell is here for this session.'); });   // durable in IndexedDB
+    while (gallery.length > GALLERY_CAP){ var old = gallery.pop(); idbDel('gallery', old.id).catch(function(){}); }
+    renderFlowerbox(); updateTabCount();
+    say('Snapshot cut — ' + gallery.length + ' in the Flowerbox. It keeps this program and the ' + (curSrc.id === 'sample' ? 'sample field' : 'loaded image') + '.');
+  }
+  function fbTime(ts){ var d = new Date(ts); var p = function(n){ return (n < 10 ? '0' : '') + n; }; return p(d.getMonth()+1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); }
+  function renderFlowerbox(){
+    var el = $('#flowerGrid'); if (!el) return;
+    if (!gallery.length){ el.innerHTML = '<div class="fb-empty">No snapshots yet. Solve a field in Floriate, then press Snapshot.</div>'; return; }
+    el.innerHTML = gallery.map(function(s, i){
+      return '<figure class="fb-cell" data-i="' + i + '" title="' + esc(s.srcLabel || 'field') + ' — click to re-run in Floriate.">'
+           + '<img src="' + s.thumb + '" width="64" height="64" alt="snapshot ' + (i+1) + '">'
+           + '<button class="fb-del" data-i="' + i + '" title="Remove from the Flowerbox.">&times;</button>'
+           + '<button class="fb-dl" data-i="' + i + '" title="Download the PNG — it carries the program.">&#8595;</button>'
+           + '<figcaption class="fb-cap">' + fbTime(s.ts) + '</figcaption></figure>';
+    }).join('');
+    $$('.fb-cell', el).forEach(function(fig){
+      fig.addEventListener('click', function(e){ if (e.target.classList.contains('fb-del') || e.target.classList.contains('fb-dl')) return; loadSnapshot(+fig.dataset.i); });
+    });
+    $$('.fb-del', el).forEach(function(btn){
+      btn.addEventListener('click', function(e){ e.stopPropagation(); removeSnapshot(+btn.dataset.i); });
+    });
+    $$('.fb-dl', el).forEach(function(btn){
+      btn.addEventListener('click', function(e){ e.stopPropagation(); downloadCell(+btn.dataset.i); });
+    });
+  }
+  function loadSnapshot(i){
+    var s = gallery[i]; if (!s) return;
+    pushUndo(); erlicLog = s.log.slice();
+    reState(); renderRail(); renderLog(); updateInspector(); updateTransport(); keep('erlic', erlicLog);
+    setView('floriate');
+    var src = s.src || 'sample';
+    if (src === 'sample') loadSample();
+    else if (src.indexOf('file:') === 0 && sources[src]) loadStoredSource(sources[src], s.srcLabel);   // the remembered file
+    else loadByName(s.srcLabel || state.source);   // legacy or a plate path
+    say('Re-running the snapshot — its program and its ' + (src === 'sample' ? 'sample field' : 'image') + ' are back.');
+  }
+  function downloadCell(i){
+    var s = gallery[i]; if (!s) return;
+    var a = document.createElement('a');
+    a.href = s.thumb; a.download = 'combwright-' + fbFile(s.ts) + '.png';   // the PNG carries the program
+    document.body.appendChild(a); a.click(); a.remove();
+    say('Downloaded the cell — its Erlic program travels inside the PNG.');
+  }
+  function fbFile(ts){ var d = new Date(ts), p = function(n){ return (n<10?'0':'')+n; }; return d.getFullYear() + p(d.getMonth()+1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()); }
+  function removeSnapshot(i){
+    if (i < 0 || i >= gallery.length) return;
+    var removed = gallery.splice(i, 1)[0]; if (removed) idbDel('gallery', removed.id).catch(function(){});
+    renderFlowerbox(); updateTabCount();
+  }
+  function updateTabCount(){ renderTabs(); }   // the count rides on the tab, and the tab is cast from the registry
+
+  /* ---- boot : restore light + knobs, attach the line, lay the first field ---- */
+  // ---- Views: the tab strip and the View menu are cast from the VIEWS registry; both switch, both must work ----
+  function setView(v){
+    if (!viewById(v)) v = 'floriate';
+    curView = v;
+    VIEWS.forEach(function(x){ var el = $(x.sel); if (el) el.hidden = (x.id !== v); });
+    renderTabs();
+    var cv = viewById(v);
+    // the North toolbar wears one View's controls at a time. Prophany casts its own, and excuses Floriate's.
+    var tf = $('#trowFloriate'), tp = $('#trowProphany');
+    if (tf) tf.hidden = (v !== 'floriate');
+    if (tp) tp.hidden = (v !== 'prophany');
+    ['tSolve','tReset','tOrig','tSnap'].forEach(function(id){ var e = $('#'+id); if (e) e.disabled = (v !== 'floriate'); });
+    if (v !== 'prophany' && typeof prophanyStop === 'function') prophanyStop();   // leaving the room stops the emission
+    if (v === 'prophany' && typeof prophanyEnter === 'function') prophanyEnter();
+    if (v === 'djehuty' && typeof djehutyEnter === 'function') djehutyEnter();    // land on what is here to copy
+    if (v === 'intertwine' && typeof intertwineEnter === 'function') intertwineEnter();
+    if (v === 'flowerbox') renderFlowerbox();
+    say('View: ' + (v === 'flowerbox' ? 'Flowerbox — ' + gallery.length + ' snapshot' + (gallery.length === 1 ? '' : 's') + '. Click one to re-run it.' : cv.blurb));
+    keep('view', v);
+  }
+
+  // ---- the Floriate toolbar: direct manipulation. Solve and Reset used to live in a Solve menu — they are only here now. ----
+  $('#tSolve').addEventListener('click', function(){ solve(); });
+  $('#tReset').addEventListener('click', function(){ resetKnobs(); });
+  $('#tSnap').addEventListener('click', function(){ snapshot(); });
+  var origOn = false, origSave = null;
+  $('#tOrig').addEventListener('click', function(){
+    origOn = !origOn; $('#tOrig').classList.toggle('on', origOn);
+    var gv = function(n,d){ return state.sliders[n] ? state.sliders[n].val : d; };
+    if (origOn){ origSave = { forces:gv('forces',70), sup:gv('super',0), tone:state.modes.tone };
+      pushUndo(); writeSlider('forces',0); writeSlider('super',100); writeMode('tone','off'); applyErlic(); say('Showing the original.'); }
+    else if (origSave){ pushUndo(); writeSlider('forces',origSave.forces); writeSlider('super',origSave.sup); writeMode('tone', origSave.tone?'on':'off'); applyErlic(); say('Back to the solve.'); }
+  });
+
+  /* =====================================================================
+     PROPHANY — the dark room. Text becomes the radial experience: waves
+     poof from the core toward the face, fast in propagation, slow in their
+     rotation, aging blue → green → red before they phase to ambient. A gray
+     gesso builds where the rings interfere. Additive to light, subtractive
+     to black, over true black. The first grain measures silence itself.
+     ===================================================================== */
+  var proCv, proCx, proID, proR, proG, proB, proW = 512, proH = 512, proN = proW * proH;
+  var proPhanons = [], proRAF = 0, proPlaying = false, proEmitting = false, proStart = 0, proLast = 0, proEmitAcc = 0;
+  var proDur = 4000;                          // "... ... !" — four seconds of near-silence
+  var proRng = proMul(0x50554E44);            // deterministic sparkle — the same silence every time, so the Pup can hold it to a number
+  var proMeas = { t:0, peak:0, mean:0, lit:0, hue:0, n:0 }, proInspAcc = 0;
+  function proMul(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  function proEnsure(){
+    if (proCx) return true;
+    proCv = $('#pcv'); if (!proCv) return false;
+    proCx = proCv.getContext('2d', { willReadFrequently:true });
+    proID = proCx.createImageData(proW, proH);
+    proR = new Float32Array(proN); proG = new Float32Array(proN); proB = new Float32Array(proN);
+    proClear();
+    return true;
+  }
+  function proClear(){ if (!proR) return; proR.fill(0); proG.fill(0); proB.fill(0); proPhanons.length = 0; proPaint(); }
+  // a phanon: born at the core near Toplock (degree zero is up), ages outward, rotates slow, Doppler-shifts blue→red
+  function proEmit(amp, spread, sign){
+    var th = (proRng() - 0.5) * spread;                          // near vertical — the EEEE stands up
+    proPhanons.push({
+      r: 2, th: th, age: 0, life: 1600 + proRng() * 1400,
+      amp: amp, spd: 150 + proRng() * 120,                        // fast in propagation
+      spin: (proRng() - 0.5) * 0.7, sign: sign || 1,             // slow in rotation
+      wob: 0.6 + proRng() * 0.8
+    });
+  }
+  function proStamp(px, py, rad, cr, cg, cb){
+    var x0 = Math.max(0, (px - rad) | 0), x1 = Math.min(proW - 1, (px + rad) | 0);
+    var y0 = Math.max(0, (py - rad) | 0), y1 = Math.min(proH - 1, (py + rad) | 0);
+    var s2 = rad * rad * 0.5 + 1e-6;
+    for (var y = y0; y <= y1; y++){ var dy = y - py; for (var x = x0; x <= x1; x++){
+      var dx = x - px, g = Math.exp(-(dx * dx + dy * dy) / s2); if (g < 0.02) continue;
+      var i = y * proW + x; proR[i] += cr * g; proG[i] += cg * g; proB[i] += cb * g;
+    } }
+  }
+  function proStep(dt){
+    var cx0 = proW / 2, cy0 = proH / 2, maxR = proW * 0.48, keep = [];
+    // memory: the room fades toward black, and true-tiny values are floored so silence returns to exactly #000000
+    var fade = Math.pow(0.90, dt / 16.7);
+    for (var i = 0; i < proN; i++){
+      var r = proR[i] * fade; proR[i] = r < 0.4 ? 0 : r;
+      var g = proG[i] * fade; proG[i] = g < 0.4 ? 0 : g;
+      var b = proB[i] * fade; proB[i] = b < 0.4 ? 0 : b;
+    }
+    for (var k = 0; k < proPhanons.length; k++){
+      var p = proPhanons[k]; p.age += dt; if (p.age >= p.life) continue;
+      p.r += p.spd * (dt / 1000); p.th += p.spin * (dt / 1000);
+      var fresh = 1 - p.age / p.life;                            // 1 young → 0 old
+      var env = Math.sin(Math.PI * (p.age / p.life)) * p.wob;    // rise and fall
+      var lum = p.amp * env; if (lum < 0.3){ if (p.r < maxR) keep.push(p); continue; }
+      // Doppler over the life: lapis-blue when fresh and fast → green at the tone → flushed red when old, then ambient
+      var hue = fresh > 0.5 ? 150 + (fresh - 0.5) * 2 * 70 : 150 - (0.5 - fresh) * 2 * 150;   // 220→150→0
+      var sat = 0.55 + 0.35 * (fresh);                          // young grains are more saturated, old flush to gray-red gesso
+      var col = proHSL(hue, sat, 0.5), gray = lum * 0.16;       // a gray pedestal — the gesso builds where trails cross
+      var px = cx0 + p.r * Math.sin(p.th), py = cy0 - p.r * Math.cos(p.th);
+      var rad = 3 + p.r * 0.02;
+      if (p.sign < 0){ proStamp(px, py, rad, -lum * col[0], -lum * col[1], -lum * col[2]); }   // subtractive → toward black
+      else { proStamp(px, py, rad, lum * col[0] + gray, lum * col[1] + gray, lum * col[2] + gray); }
+      if (p.r < maxR) keep.push(p);
+    }
+    proPhanons = keep;
+  }
+  function proHSL(h, s, l){   // → [r,g,b] each 0..1
+    h = ((h % 360) + 360) % 360 / 360; var q = l < 0.5 ? l * (1 + s) : l + s - l * s, pp = 2 * l - q;
+    function hue2(t){ if (t < 0) t += 1; if (t > 1) t -= 1; if (t < 1/6) return pp + (q - pp) * 6 * t; if (t < 1/2) return q; if (t < 2/3) return pp + (q - pp) * (2/3 - t) * 6; return pp; }
+    return [hue2(h + 1/3), hue2(h), hue2(h - 1/3)];
+  }
+  function proPaint(){
+    if (!proID) return; var d = proID.data;
+    for (var i = 0, j = 0; i < proN; i++, j += 4){
+      var r = proR[i]; if (r < 0) r = 0; else if (r > 255) r = 255;
+      var g = proG[i]; if (g < 0) g = 0; else if (g > 255) g = 255;
+      var b = proB[i]; if (b < 0) b = 0; else if (b > 255) b = 255;
+      d[j] = r; d[j+1] = g; d[j+2] = b; d[j+3] = 255;
+    }
+    proCx.putImageData(proID, 0, 0);
+  }
+  function proMeasure(){
+    var peak = 0, sum = 0, lit = 0, sr = 0, sg = 0, sb = 0;
+    for (var i = 0; i < proN; i++){
+      var r = proR[i], g = proG[i], b = proB[i], m = r > g ? r : g; if (b > m) m = b;
+      if (m > peak) peak = m; if (m > 0) lit++; sum += m; sr += r; sg += g; sb += b;
+    }
+    var hue = 0, mx = Math.max(sr, sg, sb) + 1e-6, mn = Math.min(sr, sg, sb);
+    if (mx - mn > 1e-3){ if (mx === sr) hue = 60 * (((sg - sb) / (mx - mn)) % 6); else if (mx === sg) hue = 60 * ((sb - sr) / (mx - mn) + 2); else hue = 60 * ((sr - sg) / (mx - mn) + 4); }
+    proMeas.peak = peak; proMeas.mean = sum / proN; proMeas.lit = lit / proN; proMeas.hue = ((hue % 360) + 360) % 360;
+    return proMeas;
+  }
+  function proHueName(h){ return h < 20 || h >= 340 ? 'red' : h < 45 ? 'amber' : h < 75 ? 'yellow' : h < 160 ? 'green' : h < 200 ? 'cyan' : h < 255 ? 'lapis' : 'violet'; }
+
+  /* ---- the voice: a simulated EEEE at 220 Hz. One bright line and its harmonics, shaped by the E vowel's
+         formants (high F2 is what makes E bright and angular). We synthesize the SPECTRUM, deterministic. ---- */
+  var proVoice = { f0: 220, name: 'EEEE' };
+  function proFormantE(f){                                   // the E's colour of the throat — peaks near F1 350, F2 2100, F3 2900
+    function pk(fc, bw, a){ var d = (f - fc) / bw; return a * Math.exp(-d * d); }
+    return 0.12 + pk(350, 130, 1.0) + pk(2100, 280, 0.9) + pk(2900, 360, 0.42);
+  }
+  function proVoiceMag(f, f0){                               // magnitude at frequency f: sum of the harmonics of f0
+    var m = 0;
+    for (var k = 1; k * f0 < 4200; k++){
+      var fc = k * f0, bw = 10 + k * 1.4, d = (f - fc) / bw;
+      m += Math.exp(-d * d) * (proFormantE(fc) / k) * (k === 1 ? 1.7 : 1);   // the fundamental is the one bright line; harmonics ride under it, shaped by the E
+    }
+    return m;
+  }
+
+  /* ---- the spectrogram — one more channel of synaesthesia. History under a centre needle, standard or mel,
+         the tape thrown under the playhead as in mylar-lm: wheel to zoom, grab to scrub, double-click re-follows. ---- */
+  var proSpec = { raw: [], NB: 256, FMAX: 4200, H: 150, W: 1024, off: null, offx: null, rowbin: null };
+  var proSpecScale = 'standard', proView = 0, proPxPer = 8, proVel = 0, proDragging = false, proFollow = true, proSpecAcc = 0;
+  var proSpecMax = 600, proSpecPeakHz = 0;
+  function proSpecColor(v){                                  // black → indigo → cyan → amber → white
+    v = v < 0 ? 0 : v > 1 ? 1 : v;
+    var S = [[0,0,0,0],[0.14,22,20,58],[0.40,20,150,172],[0.72,232,150,32],[1,255,252,236]], i = 0;
+    while (i < S.length - 1 && v > S[i+1][0]) i++;
+    var a = S[i], b = S[Math.min(i+1, S.length-1)], sp = (b[0]-a[0])||1, f = (v-a[0])/sp;
+    return [a[1]+(b[1]-a[1])*f|0, a[2]+(b[2]-a[2])*f|0, a[3]+(b[3]-a[3])*f|0];
+  }
+  function proSpecRowbin(){                                  // for each display row y → which raw bin, per current scale
+    var H = proSpec.H, NB = proSpec.NB, FM = proSpec.FMAX, rb = new Int16Array(H);
+    var mel = function(f){ return 2595 * Math.log10(1 + f / 700); }, imel = function(m){ return 700 * (Math.pow(10, m / 2595) - 1); };
+    var mLo = mel(40), mHi = mel(FM);
+    for (var y = 0; y < H; y++){
+      var t = 1 - y / (H - 1), f = proSpecScale === 'mel' ? imel(mLo + (mHi - mLo) * t) : FM * t;
+      rb[y] = Math.max(0, Math.min(NB - 1, Math.round(f / FM * (NB - 1))));
+    }
+    proSpec.rowbin = rb;
+  }
+  function proSpecEnsure(){
+    if (proSpec.off) return;
+    proSpec.off = document.createElement('canvas'); proSpec.off.width = proSpecMax; proSpec.off.height = proSpec.H;
+    proSpec.offx = proSpec.off.getContext('2d'); proSpecRowbin();
+  }
+  function proSpecClear(){ proSpec.raw.length = 0; proView = 0; proVel = 0; proFollow = true; proSpecPeakHz = 0; if (proSpec.offx){ proSpec.offx.clearRect(0, 0, proSpecMax, proSpec.H); } proSpecDraw(); }
+  function proSpecPaintCol(x, raw){
+    var H = proSpec.H, rb = proSpec.rowbin, img = proSpec.offx.createImageData(1, H), d = img.data;
+    for (var y = 0; y < H; y++){ var c = proSpecColor(raw[rb[y]] / 255), j = y * 4; d[j] = c[0]; d[j+1] = c[1]; d[j+2] = c[2]; d[j+3] = 255; }
+    proSpec.offx.putImageData(img, x, 0);
+  }
+  function proSpecRebuild(){ proSpecRowbin(); if (!proSpec.offx) return; proSpec.offx.clearRect(0, 0, proSpecMax, proSpec.H); for (var i = 0; i < proSpec.raw.length; i++) proSpecPaintCol(i, proSpec.raw[i]); proSpecDraw(); }
+  function proSpecPush(){
+    proSpecEnsure();
+    var NB = proSpec.NB, FM = proSpec.FMAX, col = new Uint8Array(NB), peak = 0, peakBin = 0;
+    for (var b = 0; b < NB; b++){
+      var f = (b / (NB - 1)) * FM, m = proVoiceMag(f, proVoice.f0), v = Math.min(255, m * 150) | 0;
+      col[b] = v; if (v > peak){ peak = v; peakBin = b; }
+    }
+    proSpecPeakHz = (peakBin / (NB - 1)) * FM;
+    if (proSpec.raw.length >= proSpecMax){ proSpec.raw.shift(); proSpec.offx.drawImage(proSpec.off, -1, 0); if (proView > 0) proView -= 1; }
+    proSpec.raw.push(col); proSpecPaintCol(proSpec.raw.length - 1, col);
+  }
+  function proSpecDraw(){
+    var cv = $('#pspec'); if (!cv) return; var g = cv.getContext('2d'), W = cv.width, H = cv.height;
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+    var len = proSpec.raw.length;
+    if (len && proSpec.off){
+      var sw = W / proPxPer, sx = proView - sw / 2, s0 = Math.max(0, sx), s1 = Math.min(len, sx + sw);
+      if (s1 > s0){ var dx = (s0 - sx) * proPxPer, dw = (s1 - s0) * proPxPer; g.imageSmoothingEnabled = false; g.drawImage(proSpec.off, s0, 0, s1 - s0, H, dx, 0, dw, H); }
+    }
+    g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 1;   // the needle — true centre, what is playing
+    g.beginPath(); g.moveTo(W / 2 + 0.5, 0); g.lineTo(W / 2 + 0.5, H); g.stroke();
+  }
+  function proSpecBusy(){ return proDragging || Math.abs(proVel) > 0.02; }
+  function proKick(){ if (!proRAF) proRAF = requestAnimationFrame(proFrame); }
+  // scale strip
+  $$('.pro-scale').forEach(function(btn){ btn.addEventListener('click', function(){
+    proSpecScale = btn.getAttribute('data-scale'); $$('.pro-scale').forEach(function(b){ b.classList.toggle('on', b === btn); }); proSpecRebuild();
+  }); });
+  (function(){ var cv = $('#pspec'); if (!cv) return;
+    cv.addEventListener('wheel', function(e){ e.preventDefault(); proPxPer = Math.max(1.5, Math.min(48, proPxPer * Math.pow(1.0016, -e.deltaY))); proSpecDraw(); }, { passive:false });
+    var lastX = 0, lastT = 0;
+    cv.addEventListener('pointerdown', function(e){ proDragging = true; proFollow = false; proVel = 0; lastX = e.clientX; lastT = performance.now(); try{ cv.setPointerCapture(e.pointerId); }catch(_){}} );
+    cv.addEventListener('pointermove', function(e){ if (!proDragging) return; var r = cv.getBoundingClientRect(), k = cv.width / r.width;
+      var dxi = (e.clientX - lastX) * k, dcol = dxi / proPxPer, now = performance.now(), dts = Math.max(0.001, (now - lastT) / 1000);
+      proView = Math.max(0, Math.min(Math.max(0, proSpec.raw.length - 1), proView - dcol)); proVel = dcol / dts; lastX = e.clientX; lastT = now; proSpecDraw(); });
+    cv.addEventListener('pointerup', function(){ proDragging = false; proKick(); });
+    cv.addEventListener('pointerleave', function(){ if (proDragging){ proDragging = false; proKick(); } });
+    cv.addEventListener('dblclick', function(){ proFollow = true; proVel = 0; proKick(); });
+  })();
+  function proEmitVoice(){   // the sustained note — E is a bright, angular vowel, so it casts wide and spiky at moderate loudness
+    proEmit(60 + proRng() * 42, 1.1, proRng() < 0.06 ? -1 : 1);
+  }
+  function proInspector(){
+    var el = $('#proprops'); if (!el) return; var m = proMeas;
+    var voice = proPlaying ? (proVoice.name + ' · ' + proVoice.f0 + ' Hz') : (m.peak < 1 ? 'silence' : 'settling');
+    el.innerHTML =
+      prop('MOMENT', '', 'head') +
+      prop('Elapsed', proMeas.t.toFixed(2) + ' s') +
+      prop('Voice', voice) +
+      prop('Phanons', String(proPhanons.length)) +
+      prop('THE FIELD', '', 'head') +
+      prop('Peak Δ', (m.peak | 0) + ' / 255') +
+      prop('Mean level', m.mean.toFixed(4)) +
+      prop('Lit', (m.lit * 100).toFixed(3) + ' %') +
+      prop('Dominant', m.peak < 1 ? '— (true black)' : proHueName(m.hue) + ' · ' + (m.hue | 0) + '°') +
+      prop('SPECTROGRAM', '', 'head') +
+      prop('Scale', proSpecScale) +
+      prop('Fundamental', proVoice.f0 + ' Hz') +
+      prop('Peak band', proSpecPeakHz < 1 ? '—' : (proSpecPeakHz | 0) + ' Hz') +
+      prop('LOCK', '', 'head') +
+      prop('Degree 0', 'Toplock · twelve o’clock');
+  }
+  function proFrame(now){
+    if (!proCx){ proRAF = 0; return; }
+    var dt = proLast ? Math.min(64, now - proLast) : 16; proLast = now;
+    if (proPlaying){
+      proMeas.t = (now - proStart) / 1000;
+      if (proMeas.t >= proDur / 1000){ proEmitting = false; proPlaying = false; proSetBtns(false); proNote('EEEE done — grab the tape, wheel to zoom, double-click re-follows'); }
+    }
+    if (proEmitting){
+      proEmitAcc += dt; while (proEmitAcc > 45){ proEmitAcc -= 45; proEmitVoice(); }      // the held note blooms the field
+      proSpecAcc += dt; while (proSpecAcc > 40){ proSpecAcc -= 40; proSpecPush(); }        // and streams the spectrogram
+    }
+    proStep(dt); proPaint();
+    var len = proSpec.raw.length, dts = dt / 1000;                                          // the playhead
+    if (proFollow && len){ proView += (len - 1 - proView) * Math.min(1, dts * 10); }        // ride the live edge — newest at the needle
+    else if (!proDragging && Math.abs(proVel) > 0.02){ proView -= proVel * dts; proVel *= Math.pow(0.94, dts * 60); }   // the thrown tape spins down
+    if (len) proView = Math.max(0, Math.min(len - 1, proView));
+    proSpecDraw();
+    proInspAcc += dt; if (proInspAcc > 100){ proInspAcc = 0; proMeasure(); proInspector(); }
+    if (proPlaying || proPhanons.length || proSpecBusy()){ proRAF = requestAnimationFrame(proFrame); }
+    else { proRAF = 0; if (proR) proClear(); proSpecDraw(); proMeasure(); proInspector(); }   // field returns to true black; the spectrogram history is kept for scrubbing
+  }
+  function proSetBtns(on){ var pl = $('#pPlay'), st = $('#pStop'); if (pl){ pl.disabled = on; pl.textContent = on ? 'Playing…' : 'Play ▸'; } if (st) st.disabled = !on; }
+  function proNote(s){ var n = $('#pNote'); if (n) n.textContent = s; }
+  function prophanyEnter(){ if (!proEnsure()) return; proSpecEnsure(); proClear(); proSpecClear(); proMeasure(); proInspector(); proNote('the dark room — swept and waiting'); }
+  function prophanyPlay(){
+    if (!proEnsure() || proPlaying) return;
+    proSpecEnsure(); proRng = proMul(0x50554E44);   // reseed — deterministic voice
+    proClear(); proSpecClear(); proSpecAcc = 0; proEmitAcc = 0;
+    proPlaying = true; proEmitting = true; proStart = performance.now(); proLast = 0; proMeas.t = 0;
+    proSetBtns(true); proNote('sounding a simulated EEEE at 220 Hz'); say('Prophany — a simulated EEEE at 220 Hz, four seconds.');
+    if (!proRAF) proRAF = requestAnimationFrame(proFrame);
+  }
+  function prophanyStopEmit(){ proEmitting = false; proPlaying = false; proSetBtns(false); proNote('let it settle — the spectrogram holds'); }
+  function prophanyStop(){ if (proRAF){ cancelAnimationFrame(proRAF); proRAF = 0; } proEmitting = false; proPlaying = false; proSetBtns(false); if (proR) proClear(); proSpecClear(); }
+  function prophanyWipe(){ prophanyStop(); proMeasure(); proInspector(); proNote('swept back to true black'); }
+  if ($('#pPlay')) $('#pPlay').addEventListener('click', prophanyPlay);
+  if ($('#pStop')) $('#pStop').addEventListener('click', prophanyStopEmit);
+  if ($('#pWipe')) $('#pWipe').addEventListener('click', prophanyWipe);
+  window.PROPHANY = { play: prophanyPlay, stop: prophanyStop, wipe: prophanyWipe, measure: function(){ return proMeasure(); }, canvas: function(){ return proCv; },
+    spec: function(){ return { cols: proSpec.raw.length, peakHz: proSpecPeakHz, scale: proSpecScale, view: proView, pxPer: proPxPer, following: proFollow }; },
+    setScale: function(s){ proSpecScale = s; $$('.pro-scale').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-scale') === s); }); proSpecRebuild(); } };
+
+  /* =====================================================================
+     DJEHUTY — the scribe. Phase one is Open: bring in what is here to copy
+     and explain, precisely as Floriate opens, and admit Floriate's current
+     source when one is loaded. The copy and the explain arrive after.
+     ===================================================================== */
+  var djCv, djCx, djImg, djLabel = '', djOpened = false;
+  function djEnsure(){ if (djCx) return true; djCv = $('#dcv'); if (!djCv) return false; djCx = djCv.getContext('2d'); return true; }
+  function djPaint(){
+    if (!djEnsure()) return;
+    djCx.imageSmoothingEnabled = true; djCx.clearRect(0, 0, djCv.width, djCv.height);
+    if (djImg){
+      var s = Math.max(djCv.width / djImg.width, djCv.height / djImg.height), w = djImg.width * s, h = djImg.height * s;
+      djCx.drawImage(djImg, (djCv.width - w) / 2, (djCv.height - h) / 2, w, h);
+    } else {
+      var off = document.createElement('canvas'); off.width = off.height = 320; drawSynthetic(off.getContext('2d'), 320);
+      djCx.drawImage(off, 0, 0, djCv.width, djCv.height);
+    }
+    djInspector();
+  }
+  function djInspector(){
+    var nm = $('#djeName'); if (nm) nm.textContent = djOpened ? (djLabel || 'Opened') : 'Nothing opened';
+    var el = $('#djeprops'); if (!el) return;
+    var dim = djImg ? (djImg.naturalWidth || djImg.width) + ' × ' + (djImg.naturalHeight || djImg.height) : 'synthetic 320 × 320';
+    el.innerHTML =
+      prop('OPEN', '', 'head') +
+      prop('Source', djOpened ? (djLabel || '—') : '— nothing yet') +
+      prop('Pixels', djImg || djOpened ? dim : '—') +
+      prop('Kind', djImg ? 'raster' : (djOpened ? 'synthetic field' : '—')) +
+      prop('TO COPY', '', 'head') +
+      prop('Copy', 'awaits phase two') +
+      prop('Explain', 'awaits phase three');
+  }
+  function djOpen(img, label){ djImg = img || null; djLabel = label || ''; djOpened = true; djPaint(); }
+  function djSample(){ djOpen(null, 'Sample field'); say('Djehuty — opened the sample field to copy.'); }
+  function djFromFloriate(){                                  // admit Floriate's current original source
+    djOpen(srcImage || null, (curSrc && curSrc.label) || (srcImage ? 'image' : 'Sample field'));
+    say('Djehuty — opened Floriate’s current source: ' + ((curSrc && curSrc.label) || 'sample') + '.');
+  }
+  function djehutyEnter(){ if (!djEnsure()) return; if (!djOpened){ djFromFloriate(); } else { djPaint(); } }   // land on Floriate's source until you open your own
+  if ($('#dSample')) $('#dSample').addEventListener('click', djSample);
+  if ($('#dFromFlo')) $('#dFromFlo').addEventListener('click', djFromFloriate);
+  if ($('#dFile')) $('#dFile').addEventListener('change', function(e){
+    var f = e.target.files && e.target.files[0]; if (!f) return;
+    var img = new Image();
+    img.onload = function(){ djOpen(img, f.name); say('Djehuty — opened ' + f.name + ' to copy.'); };   // Djehuty's own open is local — From Floriate reads Floriate's source untouched
+    img.onerror = function(){ say('Djehuty could not read ' + f.name + '.'); };
+    img.src = URL.createObjectURL(f);
+  });
+  window.DJEHUTY = { open: djOpen, sample: djSample, fromFloriate: djFromFloriate, opened: function(){ return djOpened; }, label: function(){ return djLabel; }, canvas: function(){ return djCv; } };
+
+  /* =====================================================================
+     INTERTWINE — pin, intercomprehend, entwine unto resolution. A bundle of
+     snaps of one subject becomes one clean plate: cleaned and sized, pinned
+     by a similarity align (NCC-scored), fused by per-pixel median, and drawn
+     with certainty as granular light. It does not merely layer. THOTH holds
+     the full four-corner pin for later. Branch separation (tailed and not)
+     is flagged here as tension, not yet split — the honest stopping place.
+     ===================================================================== */
+  var itwCv, itwCx, itwStack = [], itwSize = 512, itwShow = 'fused', itwFused = null, itwConf = null;
+  var itwStats = { frames:0, aligned:0, meanNCC:0, meanConf:0, tension:0, coverage:0 };
+  var itwDone = false;
+  var itwPins = [];   // the corners the eye places — normalized [0,1] plate coordinates
+  function itwEnsure(){ if (itwCx) return true; itwCv = $('#icv'); if (!itwCv) return false; itwCx = itwCv.getContext('2d', { willReadFrequently:true }); return true; }
+  function itwSetCanvas(S){ if (!itwEnsure()) return; if (itwCv.width !== S){ itwCv.width = itwCv.height = S; } }
+  function itwHash(i){ var h = (i * 2654435761) >>> 0; h ^= h >>> 15; h = (h * 2246822519) >>> 0; h ^= h >>> 13; return (h >>> 0) / 4294967296; }
+  // clean one image → an S×S grayscale canvas: cover-fit, luma, percentile range-expansion. A pose (rot+flip) may be baked in — the auto-orient's fix.
+  function itwClean(img, S, pose){
+    var c = document.createElement('canvas'); c.width = c.height = S; var x = c.getContext('2d', { willReadFrequently:true });
+    var s = Math.max(S / img.width, S / img.height), w = img.width * s, h = img.height * s;
+    x.drawImage(img, (S - w) / 2, (S - h) / 2, w, h);
+    var id = x.getImageData(0, 0, S, S), d = id.data, n = S * S, g = new Float32Array(n), hist = new Uint32Array(256), i, j;
+    for (i = 0, j = 0; i < n; i++, j += 4){ var v = 0.2126 * d[j] + 0.7152 * d[j+1] + 0.0722 * d[j+2]; g[i] = v; hist[v | 0]++; }
+    var lo = 0, hi = 255, acc = 0, lim = n * 0.01, k;
+    for (k = 0; k < 256; k++){ acc += hist[k]; if (acc >= lim){ lo = k; break; } }
+    acc = 0; for (k = 255; k >= 0; k--){ acc += hist[k]; if (acc >= lim){ hi = k; break; } }
+    var rng = Math.max(1, hi - lo);
+    for (i = 0, j = 0; i < n; i++, j += 4){ var vv = (g[i] - lo) / rng * 255; vv = vv < 0 ? 0 : vv > 255 ? 255 : vv; d[j] = d[j+1] = d[j+2] = vv; d[j+3] = 255; }
+    x.putImageData(id, 0, 0);
+    if (pose && (pose.rot || pose.flip || (pose.scale && pose.scale !== 1))) return itwPoseCanvas(c, S, pose.rot || 0, !!pose.flip, pose.scale || 1);
+    return c;
+  }
+  // one place applies a pose, so the auto-orient's test and its fix agree exactly: flip in place, then rotate.
+  function itwPoseCanvas(srcCanvas, S, rot, flip, sc){
+    sc = sc || 1; var c = document.createElement('canvas'); c.width = c.height = S; var x = c.getContext('2d', { willReadFrequently:true });
+    x.translate(S/2, S/2); if (flip) x.scale(-1, 1); x.rotate(rot); x.scale(sc, sc); x.drawImage(srcCanvas, -S/2, -S/2, S, S); return c;   // scale source to S — never crop
+  }
+  function itwLuma(canvas, D){ var c = document.createElement('canvas'); c.width = c.height = D; var x = c.getContext('2d', { willReadFrequently:true }); x.drawImage(canvas, 0, 0, D, D); var d = x.getImageData(0, 0, D, D).data, a = new Float32Array(D * D); for (var i = 0, j = 0; i < D * D; i++, j += 4) a[i] = d[j]; return a; }
+  function itwNCC(a, b, mask){ var n = 0, sa = 0, sb = 0, i; for (i = 0; i < a.length; i++){ if (mask && !mask[i]) continue; sa += a[i]; sb += b[i]; n++; } if (n < 16) return -1; var ma = sa / n, mb = sb / n, num = 0, da = 0, db = 0; for (i = 0; i < a.length; i++){ if (mask && !mask[i]) continue; var xx = a[i] - ma, yy = b[i] - mb; num += xx * yy; da += xx * xx; db += yy * yy; } return num / (Math.sqrt(da * db) + 1e-9); }
+  function itwShiftNCC(ref, mov, D, dx, dy){ var n = 0, sa = 0, sb = 0, y, x; for (y = 0; y < D; y++) for (x = 0; x < D; x++){ var sx = x - dx, sy = y - dy; if (sx < 0 || sy < 0 || sx >= D || sy >= D) continue; sa += ref[y*D+x]; sb += mov[sy*D+sx]; n++; } if (n < 32) return -1; var ma = sa / n, mb = sb / n, num = 0, da = 0, db = 0; for (y = 0; y < D; y++) for (x = 0; x < D; x++){ var sx2 = x - dx, sy2 = y - dy; if (sx2 < 0 || sy2 < 0 || sx2 >= D || sy2 >= D) continue; var xx = ref[y*D+x] - ma, yy = mov[sy2*D+sx2] - mb; num += xx * yy; da += xx*xx; db += yy*yy; } return num / (Math.sqrt(da * db) + 1e-9); }
+  function itwXform(cx0, src, S, tx, ty, rot, sc){ cx0.setTransform(1,0,0,1,0,0); cx0.clearRect(0,0,S,S); cx0.save(); cx0.translate(S/2+tx, S/2+ty); cx0.rotate(rot); cx0.scale(sc,sc); cx0.drawImage(src, -S/2, -S/2); cx0.restore(); cx0.setTransform(1,0,0,1,0,0); }
+  function itwAlign(refCanvas, movCanvas, S){
+    var D = 64, refD = itwLuma(refCanvas, D), movD = itwLuma(movCanvas, D), R = Math.round(D * 0.22), best = { ncc:-2, dx:0, dy:0 }, dx, dy;
+    for (dy = -R; dy <= R; dy++) for (dx = -R; dx <= R; dx++){ var s = itwShiftNCC(refD, movD, D, dx, dy); if (s > best.ncc){ best.ncc = s; best.dx = dx; best.dy = dy; } }
+    var dc = document.createElement('canvas'); dc.width = dc.height = D; var dcx = dc.getContext('2d', { willReadFrequently:true });
+    var mSmall = document.createElement('canvas'); mSmall.width = mSmall.height = D; mSmall.getContext('2d').drawImage(movCanvas, 0, 0, D, D);
+    var bestB = { ncc: best.ncc, rot:0, sc:1 }, rots = [-4,-2,0,2,4], scs = [0.94, 1.0, 1.06], ri, sci;
+    for (ri = 0; ri < rots.length; ri++) for (sci = 0; sci < scs.length; sci++){
+      itwXform(dcx, mSmall, D, best.dx, best.dy, rots[ri] * Math.PI / 180, scs[sci]);
+      var md = dcx.getImageData(0, 0, D, D).data, mv = new Float32Array(D*D), mk = new Uint8Array(D*D), i, j;
+      for (i = 0, j = 0; i < D*D; i++, j += 4){ mv[i] = md[j]; mk[i] = md[j+3] > 8 ? 1 : 0; }
+      var nc = itwNCC(refD, mv, mk); if (nc > bestB.ncc){ bestB.ncc = nc; bestB.rot = rots[ri] * Math.PI / 180; bestB.sc = scs[sci]; }
+    }
+    var out = document.createElement('canvas'); out.width = out.height = S; var ocx = out.getContext('2d', { willReadFrequently:true });
+    itwXform(ocx, movCanvas, S, best.dx * S / D, best.dy * S / D, bestB.rot, bestB.sc);
+    return { ncc: bestB.ncc, data: ocx.getImageData(0, 0, S, S) };
+  }
+  /* --- Radon, the hero method. His lifetime's trick, by its official name. ---
+     The angular energy of an image: at each degree, project the (mean-removed) pixels onto the
+     perpendicular axis and take the power of that 1-D projection. Peaks stand where the picture's
+     lines stand. It is translation-invariant, so an off-centre photo does not fool it. */
+  function itwRadon(canvas, D){
+    var g = itwLuma(canvas, D), n = D * D, mean = 0, i, x, y;
+    for (i = 0; i < n; i++) mean += g[i]; mean /= n;
+    var px = new Float32Array(n), py = new Float32Array(n), pv = new Float32Array(n), cx = (D - 1) / 2, cy = (D - 1) / 2, m = 0;
+    for (y = 0; y < D; y++) for (x = 0; x < D; x++){ var v = g[y*D+x] - mean; if (v < 0.5 && v > -0.5) continue; px[m] = x - cx; py[m] = y - cy; pv[m] = v; m++; }
+    var NB = Math.ceil(D * 1.5) | 1, off = (NB - 1) / 2, E = new Float32Array(180), th, bins = new Float32Array(NB), b, s;
+    for (th = 0; th < 180; th++){
+      var a = th * Math.PI / 180, co = Math.cos(a), si = Math.sin(a);
+      for (b = 0; b < NB; b++) bins[b] = 0;
+      for (i = 0; i < m; i++){ var t = (px[i] * co + py[i] * si + off + 0.5) | 0; if (t >= 0 && t < NB) bins[t] += pv[i]; }
+      s = 0; for (b = 0; b < NB; b++) s += bins[b] * bins[b]; E[th] = s;
+    }
+    // normalize to unit energy so profiles compare across images
+    var tot = 0; for (th = 0; th < 180; th++) tot += E[th]; if (tot > 0){ for (th = 0; th < 180; th++) E[th] /= tot; }
+    return E;
+  }
+  function itwRadonFlip(E){ var F = new Float32Array(180), th; for (th = 0; th < 180; th++) F[th] = E[(180 - th) % 180]; return F; }   // a mirror sends angle θ to 180−θ
+  function itwRadonCorr(Ea, Eb){   // best circular shift (period 180) of Ea onto Eb, with a parabolic sub-degree refine
+    var best = -1e9, bs = 0, sh, th, c;
+    for (sh = 0; sh < 180; sh++){ c = 0; for (th = 0; th < 180; th++) c += Ea[(th + sh) % 180] * Eb[th]; if (c > best){ best = c; bs = sh; } }
+    var cm = 0, c0 = 0, cp = 0, t2;
+    for (th = 0; th < 180; th++){ t2 = (th + (bs + 179) % 180) % 180; cm += Ea[t2] * Eb[th]; t2 = (th + bs) % 180; c0 += Ea[t2] * Eb[th]; t2 = (th + (bs + 1) % 180) % 180; cp += Ea[t2] * Eb[th]; }
+    var den = (cm - 2*c0 + cp), d = den ? 0.5 * (cm - cp) / den : 0; if (d > 1) d = 1; if (d < -1) d = -1;
+    return { shift: bs + d, score: best };
+  }
+  // --- his collimating sense: centre on the hotmax, window with a radial falloff, count the grid's lines for scale ---
+  // Concentral: translate so the brightest mass sits at centre, so the stack collimates before Radon hears it.
+  function itwCenter(canvas){
+    var S = canvas.width, x = canvas.getContext('2d', { willReadFrequently:true }), d = x.getImageData(0, 0, S, S).data;
+    var n = S*S, mean = 0, i, j; for (i = 0, j = 0; i < n; i++, j += 4) mean += d[j]; mean /= n;
+    var sx = 0, sy = 0, sw = 0, px, py; for (py = 0; py < S; py++) for (px = 0; px < S; px++){ var v = d[(py*S+px)*4] - mean; if (v > 0){ sx += px*v; sy += py*v; sw += v; } }
+    if (sw <= 0) return canvas;
+    var dx = Math.round(S/2 - sx/sw), dy = Math.round(S/2 - sy/sw);
+    var c2 = document.createElement('canvas'); c2.width = c2.height = S; c2.getContext('2d', { willReadFrequently:true }).drawImage(canvas, dx, dy); return c2;
+  }
+  // Apodize: a raised-cosine falloff from the centre toward the mean — de-weights the disagreeing extents AND erases the
+  // square frame, which otherwise dumps false energy at exactly 0° and 90°, faking an x,y axis the content may not own.
+  function itwApodize(canvas){
+    var S = canvas.width, x = canvas.getContext('2d', { willReadFrequently:true }), id = x.getImageData(0, 0, S, S), d = id.data;
+    var n = S*S, mean = 0, i, j; for (i = 0, j = 0; i < n; i++, j += 4) mean += d[j]; mean /= n;
+    var c = (S-1)/2, R = S*0.5, px, py; for (py = 0; py < S; py++) for (px = 0; px < S; px++){ var r = Math.hypot(px-c, py-c)/R, w = r >= 1 ? 0 : 0.5*(1+Math.cos(Math.PI*r)), k = (py*S+px)*4, v = mean + (d[k]-mean)*w; v = v<0?0:v>255?255:v; d[k]=d[k+1]=d[k+2]=v; }
+    x.putImageData(id, 0, 0); return canvas;
+  }
+  function itwDomAngle(E){ var bi = 0, bv = -1, th; for (th = 0; th < 180; th++) if (E[th] > bv){ bv = E[th]; bi = th; } return bi; }
+  // Count, don't measure: the grid's lines along the dominant axis — the unit measurement, and the ground for scale.
+  function itwPitch(canvas, D, angleDeg){
+    var g = itwLuma(canvas, D), n = D*D, mean = 0, i; for (i = 0; i < n; i++) mean += g[i]; mean /= n;
+    var NB = Math.ceil(D*1.5)|1, off = (NB-1)/2, bins = new Float32Array(NB), cnt = new Int32Array(NB), cx = (D-1)/2, cy = (D-1)/2, x, y;
+    var a = angleDeg*Math.PI/180, co = Math.cos(a), si = Math.sin(a);
+    for (y = 0; y < D; y++) for (x = 0; x < D; x++){ var v = g[y*D+x] - mean, t = ((x-cx)*co + (y-cy)*si + off + 0.5)|0; if (t >= 0 && t < NB){ bins[t] += v; cnt[t]++; } }
+    var lo = -1, hi = -1, b; for (b = 0; b < NB; b++) if (cnt[b] > 0){ if (lo < 0) lo = b; hi = b; }
+    if (lo < 0 || hi <= lo) return { lines:0, span:0, period:0 };
+    var sm = new Float32Array(NB), q; for (b = lo; b <= hi; b++){ var s = 0, w = 0; for (q = -1; q <= 1; q++){ var bb = b+q; if (bb >= lo && bb <= hi){ s += bins[bb]; w++; } } sm[b] = s/Math.max(1,w); }
+    var sign = 0, cross = 0; for (b = lo; b <= hi; b++){ var ss = sm[b] > 0 ? 1 : (sm[b] < 0 ? -1 : 0); if (ss !== 0){ if (sign !== 0 && ss !== sign) cross++; sign = ss; } }
+    var lines = Math.max(1, Math.round(cross/2)), span = hi - lo + 1;
+    return { lines: lines, span: span, period: span/lines };
+  }
+  var itwUnit = 0;   // the hero's grid unit (lines across its span), the measurement the entwine restores to
+  function itwAutoOrient(){
+    if (itwStack.length < 2){ say('Intertwine — auto-orient wants two or more snaps to find the hero.'); return; }
+    var S = itwSize, D = 96, i, k;
+    say('Intertwine — auto-orient: collimating ' + itwStack.length + ' snaps, reading by Radon…');
+    var base = itwStack.map(function(e){ return itwClean(e.img, S); });              // cleaned, unposed
+    var read = base.map(function(c){ return itwApodize(itwCenter(c)); });            // concentral + windowed — the reading plate
+    var Es = read.map(function(c){ return itwRadon(c, D); });
+    var pit = read.map(function(c, ix){ return itwPitch(c, D, itwDomAngle(Es[ix])); });   // the grid's line count — his unit
+    // consensus profile — the ur-form's angular voice, now sharp because the square frame no longer shouts
+    var cons = new Float32Array(180), th; for (i = 0; i < Es.length; i++) for (th = 0; th < 180; th++) cons[th] += Es[i][th];
+    var hero = 0, hs = -1e9; for (i = 0; i < Es.length; i++){ var c = 0; for (th = 0; th < 180; th++) c += Es[i][th] * cons[th]; if (c > hs){ hs = c; hero = i; } }
+    var heroLuma = itwLuma(read[hero], D), heroE = Es[hero], heroLines = pit[hero].lines || 1;
+    itwUnit = heroLines;
+    for (i = 0; i < itwStack.length; i++){
+      if (i === hero){ itwStack[i].pose = { rot:0, flip:false, scale:1 }; itwStack[i].orient = 0; itwStack[i].mirror = false; itwStack[i].scale = 1; itwStack[i].orientNcc = 1; continue; }
+      // the eight-pose test, widened to the grid's quarter-turns and sign — rotation, mirror and scale searched JOINTLY by NCC,
+      // because a wrong scale depresses every pose equally and a two-stage search would latch a false one.
+      var cand = [], flip, sgn, quarter, seen = {};
+      for (flip = 0; flip < 2; flip++){
+        var Ei = flip ? itwRadonFlip(Es[i]) : Es[i], r = itwRadonCorr(Ei, heroE), base_s = r.shift;
+        for (sgn = -1; sgn <= 1; sgn += 2) for (quarter = 0; quarter < 4; quarter++){
+          var deg = ((sgn * base_s + quarter * 90) % 360 + 360) % 360, key = flip + ':' + Math.round(deg);
+          if (!seen[key]){ seen[key] = 1; cand.push({ deg: deg, flip: !!flip }); }
+        }
+      }
+      // scale is searched by NCC over a dense geometric sweep, so any real size difference lands within the aligner's polish.
+      // Pitch (the line count) gives the reported unit, not the search — it is too coarse on a sparse grid to be the arbiter.
+      var scales = [0.6, 0.67, 0.75, 0.84, 0.94, 1.0, 1.06, 1.19, 1.33, 1.49, 1.66];
+      var best = { ncc:-2, deg:0, flip:false, sc:1 };
+      for (k = 0; k < cand.length; k++) for (var si2 = 0; si2 < scales.length; si2++){
+        var mv = itwLuma(itwPoseCanvas(read[i], D, cand[k].deg * Math.PI / 180, cand[k].flip, scales[si2]), D);
+        var nc = itwNCC(heroLuma, mv, null); if (nc > best.ncc){ best.ncc = nc; best.deg = cand[k].deg; best.flip = cand[k].flip; best.sc = scales[si2]; }
+      }
+      itwStack[i].pose = { rot: best.deg * Math.PI / 180, flip: best.flip, scale: best.sc };
+      itwStack[i].orient = best.deg; itwStack[i].mirror = best.flip; itwStack[i].scale = best.sc; itwStack[i].orientNcc = best.ncc;
+    }
+    if (hero !== 0){ var h = itwStack.splice(hero, 1)[0]; itwStack.unshift(h); }
+    say('Intertwine — hero found (' + (itwStack[0].name || 'snap') + '), grid unit ' + heroLines + ' lines. Oriented ' + (itwStack.length - 1) + ', now entwining…');
+    itwRun();
+    var a = $('#itwAuto'); if (a) a.classList.add('done');
+  }
+  function itwRun(){
+    if (!itwStack.length) return; var S = itwSize; itwSetCanvas(S); itwClearPins();
+    say('Intertwine — cleaning ' + itwStack.length + ' snap' + (itwStack.length===1?'':'s') + ' at ' + S + '…');
+    itwStack.forEach(function(e){ e.clean = itwClean(e.img, S, e.pose); });
+    var ref = itwStack[0].clean, aligned = [], nccs = [];
+    itwStack.forEach(function(e, idx){
+      if (idx === 0){ aligned.push(ref.getContext('2d').getImageData(0,0,S,S)); nccs.push(1); e.ncc = 1; }
+      else { var a = itwAlign(ref, e.clean, S); aligned.push(a.data); nccs.push(a.ncc); e.ncc = a.ncc; }
+    });
+    var n = S * S, fused = new Uint8Array(n), conf = new Float32Array(n), N = aligned.length, vals = new Float32Array(N), covSum = 0, i, f;
+    for (i = 0; i < n; i++){
+      var m = 0, j4 = i * 4;
+      for (f = 0; f < N; f++){ var dd = aligned[f].data; if (dd[j4+3] > 8) vals[m++] = dd[j4]; }
+      if (m === 0){ fused[i] = 0; conf[i] = 0; continue; }
+      covSum += m / N;
+      var arr = vals.subarray(0, m); arr.sort();
+      var med = arr[m >> 1], mad = 0, q; for (q = 0; q < m; q++) mad += Math.abs(arr[q] - med); mad /= m;
+      fused[i] = med | 0;
+      var agree = 1 - Math.min(1, mad / 32), cover = m / N; conf[i] = agree * (0.35 + 0.65 * cover);
+    }
+    itwFused = fused; itwConf = conf;
+    var meanNCC = nccs.reduce(function(a,b){ return a + b; }, 0) / nccs.length, meanConf = 0, tension = 0;
+    for (i = 0; i < n; i++){ meanConf += conf[i]; tension += (1 - conf[i]); } meanConf /= n; tension /= n;
+    itwStats = { frames: N, aligned: N, meanNCC: meanNCC, meanConf: meanConf, tension: tension, coverage: covSum / n };
+    itwRender(); itwInspector(); itwRenderStrip(); itwSetDone(true); itwUpdateRectify();
+    var flo = $('#itwToFlo'); if (flo) flo.disabled = false;
+    say('Intertwine — entwined ' + N + ' snap' + (N===1?'':'s') + '. Confidence ' + (meanConf*100).toFixed(0) + '%, branch tension ' + tension.toFixed(2) + '.');
+  }
+  function itwRender(){
+    if (!itwEnsure() || !itwFused) return; var S = itwSize; itwSetCanvas(S);
+    var id = itwCx.createImageData(S, S), d = id.data, n = S * S, i, j;
+    if (itwShow === 'conf'){ for (i = 0, j = 0; i < n; i++, j += 4){ var on = itwHash(i) < itwConf[i], v = on ? itwFused[i] : 0; d[j] = d[j+1] = d[j+2] = v; d[j+3] = 255; } }
+    else { for (i = 0, j = 0; i < n; i++, j += 4){ var vv = itwFused[i]; d[j] = d[j+1] = d[j+2] = vv; d[j+3] = 255; } }
+    itwCx.putImageData(id, 0, 0);
+  }
+  function itwInspector(){
+    var nm = $('#itwName'); if (nm) nm.textContent = itwStack.length ? (itwStack.length + ' snap' + (itwStack.length===1?'':'s') + ' loaded') : 'No snaps yet';
+    var el = $('#itwprops'); if (!el) return; var s = itwStats;
+    var tw = s.tension < 0.22 ? 'low — one branch' : s.tension < 0.45 ? 'some' : 'high — two branches likely';
+    el.innerHTML =
+      prop('INTAKE', '', 'head') + prop('Snaps', String(itwStack.length)) + prop('Size', itwSize + ' px') +
+      prop('PIN', '', 'head') + prop('Aligned', s.frames ? s.aligned + ' / ' + s.frames : '—') + prop('Mean NCC', s.frames ? s.meanNCC.toFixed(3) : '—') + prop('Grid unit', itwUnit ? itwUnit + ' lines' : '—') +
+      prop('ENTWINE', '', 'head') + prop('Confidence', s.frames ? (s.meanConf*100).toFixed(1) + ' %' : '—') + prop('Coverage', s.frames ? (s.coverage*100).toFixed(0) + ' %' : '—') + prop('Branch tension', s.frames ? tw + ' · ' + s.tension.toFixed(2) : '—') +
+      prop('SEAM', '', 'head') + prop('Space or calendar', s.frames ? 'flagged, not yet split' : '—');
+  }
+  function itwToFloriate(){
+    if (!itwFused) return; var S = itwSize;
+    var c = document.createElement('canvas'); c.width = c.height = S; var x = c.getContext('2d');
+    var id = x.createImageData(S, S), d = id.data, i, j; for (i = 0, j = 0; i < S*S; i++, j += 4){ d[j]=d[j+1]=d[j+2]=itwFused[i]; d[j+3]=255; } x.putImageData(id, 0, 0);
+    var url = c.toDataURL('image/png'), img = new Image();
+    img.onload = function(){ srcImage = img; curSrc = { id:'itw:'+hashStr(url), label:'Intertwine fuse (' + itwStack.length + ')' }; keep('lastSrc', curSrc); setView('floriate'); present('Fused plate from Intertwine — ' + itwStack.length + ' snaps entwined.'); };
+    img.src = url;
+  }
+  function itwAddImage(name, src){   // src: a File/Blob, or an object URL string
+    return new Promise(function(res){ var img = new Image(); img.onload = function(){ itwStack.push({ name: name, img: img }); res(true); }; img.onerror = function(){ res(false); }; img.src = (typeof src === 'string') ? src : URL.createObjectURL(src); });
+  }
+  function itwIntakeFiles(files){
+    var arr = Array.prototype.slice.call(files).filter(function(f){ return /^image\//.test(f.type) || /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name); });
+    if (!arr.length) return; Promise.all(arr.map(function(f){ return itwAddImage(f.name, f); })).then(itwAfterIntake);
+  }
+  // a bundle in one file — read the zip in the browser, no server, and pull its images out
+  function itwReadZip(buf){
+    var dv = new DataView(buf), u8 = new Uint8Array(buf), n = buf.byteLength, eocd = -1, i;
+    for (i = n - 22; i >= 0 && i >= n - 22 - 65536; i--){ if (dv.getUint32(i, true) === 0x06054b50){ eocd = i; break; } }
+    if (eocd < 0) throw new Error('not a zip (no directory)');
+    var cdCount = dv.getUint16(eocd + 10, true), p = dv.getUint32(eocd + 16, true), out = [], k;
+    for (k = 0; k < cdCount; k++){
+      if (dv.getUint32(p, true) !== 0x02014b50) break;
+      var method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), fnLen = dv.getUint16(p + 28, true), exLen = dv.getUint16(p + 30, true), cmLen = dv.getUint16(p + 32, true), lho = dv.getUint32(p + 42, true), name = '', q;
+      for (q = 0; q < fnLen; q++) name += String.fromCharCode(u8[p + 46 + q]);
+      p += 46 + fnLen + exLen + cmLen;
+      if (/\/$/.test(name) || /\.(png|jpe?g|webp|gif|bmp)$/i.test(name) === false) continue;
+      if (dv.getUint32(lho, true) !== 0x04034b50) continue;
+      var lfn = dv.getUint16(lho + 26, true), lex = dv.getUint16(lho + 28, true), dataOff = lho + 30 + lfn + lex;
+      out.push({ name: name.split('/').pop(), method: method, comp: u8.subarray(dataOff, dataOff + csize) });
+    }
+    return Promise.all(out.map(function(e){
+      if (e.method === 0) return { name: e.name, bytes: e.comp };
+      return new Response(new Blob([e.comp]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer().then(function(ab){ return { name: e.name, bytes: new Uint8Array(ab) }; });
+    }));
+  }
+  function itwIntakeZip(file){
+    say('Intertwine — unzipping ' + file.name + '…');
+    file.arrayBuffer().then(itwReadZip).then(function(entries){
+      if (!entries.length){ say('Intertwine — no images found in ' + file.name + '.'); return; }
+      return Promise.all(entries.map(function(e){ return itwAddImage(e.name, new Blob([e.bytes])); })).then(itwAfterIntake);
+    }).catch(function(err){ say('Intertwine — could not read ' + file.name + ': ' + ((err && err.message) || err) + '.'); });
+  }
+  function itwAfterIntake(){ var go = $('#itwGo'); if (go) go.disabled = itwStack.length < 1; itwSetStale(); itwInspector(); itwRenderStrip(); say('Intertwine — ' + itwStack.length + ' snap' + (itwStack.length===1?'':'s') + ' loaded. Press Intertwine.'); }
+  function intertwineEnter(){ if (!itwEnsure()) return; itwSetCanvas(itwSize); if (itwFused) itwRender(); else itwCx.clearRect(0, 0, itwCv.width, itwCv.height); itwInspector(); itwRenderStrip(); itwRenderPins(); }
+  // ---- Working Images: the filmstrip footer. Always present, labeled even when empty, to invite the mind to fill it. ----
+  function itwSetDone(b){ itwDone = !!b; var go = $('#itwGo'); if (go) go.classList.toggle('done', itwDone); }
+  function itwSetStale(){ itwSetDone(false); itwClearPins(); itwUnit = 0; var a = $('#itwAuto'); if (a){ a.classList.remove('done'); a.disabled = itwStack.length < 2; } itwStack.forEach(function(e){ e.pose = null; e.orient = undefined; e.mirror = undefined; e.scale = undefined; }); }
+  function itwRenderStrip(){
+    var host = $('#itwStripCells'); if (!host) return;
+    if (!itwStack.length){ host.innerHTML = '<span class="itw-invite">— load a bundle to begin the entwine —</span>'; return; }
+    host.innerHTML = itwStack.map(function(e, i){
+      var scored = typeof e.ncc === 'number', troubled = scored && i > 0 && e.ncc < 0.45;
+      var corr = !scored ? '—' : e.ncc.toFixed(2);   // the honest correspondence — red marks it troubled
+      var oriented = typeof e.orient === 'number', note = oriented ? (' — oriented ' + Math.round(e.orient) + '°' + (e.mirror ? ', mirrored' : '')) : '';
+      var mark = e.mirror ? '<span class="itw-mir" title="mirrored">⇄</span>' : '';
+      return '<div class="itw-cell' + (troubled ? ' troubled' : '') + '">' +
+        '<button class="itw-x" data-idx="' + i + '" title="Excuse this snap">×</button>' +
+        '<span class="itw-corr">' + corr + '</span>' + mark +
+        '<img class="itw-thumb" src="' + e.img.src + '" alt="">' +
+        '<span class="itw-name" title="' + esc(e.name) + note + '">' + esc(e.name) + '</span>' +
+      '</div>';
+    }).join('');
+  }
+  function itwExcuse(idx){
+    if (idx < 0 || idx >= itwStack.length) return; var gone = itwStack[idx];
+    itwStack.splice(idx, 1); itwSetStale();
+    var go = $('#itwGo'); if (go) go.disabled = itwStack.length < 1;
+    itwRenderStrip(); itwInspector();
+    say('Intertwine — excused ' + (gone ? gone.name : 'a snap') + '. ' + itwStack.length + ' snap' + (itwStack.length===1?'':'s') + ' remain. You may Intertwine again.');
+  }
+  if ($('#itwStripCells')) $('#itwStripCells').addEventListener('click', function(ev){ var x = ev.target.closest && ev.target.closest('.itw-x'); if (x) itwExcuse(+x.getAttribute('data-idx')); });
+  // ---- the pins: an eye must be there. Four corners of a thing that should be square, then THOTH straightens the plate to true top-down. ----
+  var itwStage, itwPinLayer, itwGuideEl, itwQuadEl, itwDrag = -1;
+  function itwPinEls(){ if (!itwStage){ itwStage = $('#itwStage'); itwPinLayer = $('#itwPins'); itwGuideEl = $('#itwGuide'); itwQuadEl = $('#itwQuad'); } return !!itwStage; }
+  function itwCornerOrder(ps){   // assign the four to TL,TR,BR,BL by the classic sum/diff test
+    var TL, TR, BR, BL, smin=1e9, smax=-1e9, dmax=-1e9, dmin=1e9;
+    ps.forEach(function(p){ var s=p.u+p.v, d=p.u-p.v; if (s<smin){smin=s;TL=p} if (s>smax){smax=s;BR=p} if (d>dmax){dmax=d;TR=p} if (d<dmin){dmin=d;BL=p} });
+    return [TL, TR, BR, BL];
+  }
+  function itwPinNote(){
+    var el = $('#itwPinNote'); if (!el) return; var n = itwPins.length;
+    if (!itwFused) el.textContent = 'Entwine first. Then click the plate — four corners of a thing that should be square.';
+    else if (n === 0) el.textContent = 'Click the plate — four corners of a thing that should be square.';
+    else if (n < 4) el.textContent = n + ' of 4 corners set. ' + (4 - n) + ' to go — drag to place them true.';
+    else el.textContent = 'Four corners set. Rectify straightens the whole plate around them.';
+  }
+  function itwUpdateRectify(){
+    var r = $('#itwRectify'), c = $('#itwPinsClear');
+    if (r){ r.disabled = !(itwFused && itwPins.length === 4); if (!(itwFused && itwPins.length === 4)) r.classList.remove('pinned'); }
+    if (c) c.disabled = itwPins.length < 1;
+    if (itwPinLayer) itwPinLayer.classList.toggle('armed', !!itwFused && itwPins.length < 4);
+    itwPinNote();
+  }
+  function itwRenderPins(){
+    if (!itwPinEls()) return;
+    var roles = itwPins.length === 4 ? itwCornerOrder(itwPins) : null;
+    var lab = ['TL','TR','BR','BL'];
+    itwPinLayer.innerHTML = itwPins.map(function(p, i){
+      var role = roles ? lab[roles.indexOf(p)] : '';
+      return '<div class="itw-pin" data-idx="'+i+'" style="left:'+(p.u*100).toFixed(3)+'%;top:'+(p.v*100).toFixed(3)+'%">' +
+             '<span class="hd">T</span>' + (role ? '<span class="rl">'+role+'</span>' : '') + '</div>';
+    }).join('');
+    itwDrawGuide();
+    itwUpdateRectify();
+  }
+  function itwDrawGuide(){
+    if (!itwPinEls()) return;
+    if (itwPins.length < 2){ itwGuideEl.hidden = true; return; }
+    var order = itwPins.length === 4 ? itwCornerOrder(itwPins) : itwPins;
+    itwQuadEl.setAttribute('points', order.map(function(p){ return p.u.toFixed(4)+','+p.v.toFixed(4); }).join(' '));
+    itwGuideEl.hidden = false;
+  }
+  function itwClearPins(){ if (!itwPins.length) return; itwPins = []; itwDrag = -1; itwRenderPins(); }
+  function itwStageUV(ev){ var r = itwStage.getBoundingClientRect(); var u=(ev.clientX-r.left)/r.width, v=(ev.clientY-r.top)/r.height; return { u:Math.max(0,Math.min(1,u)), v:Math.max(0,Math.min(1,v)) }; }
+  function itwPinMove(ev){ if (itwDrag < 0 || !itwPins[itwDrag]) return; var uv = itwStageUV(ev); itwPins[itwDrag].u = uv.u; itwPins[itwDrag].v = uv.v; itwRenderPins(); ev.preventDefault(); }
+  function itwPinUp(){ if (itwDrag < 0) return; itwDrag = -1; window.removeEventListener('pointermove', itwPinMove); window.removeEventListener('pointerup', itwPinUp); }
+  function itwBeginDrag(idx){ itwDrag = idx; window.addEventListener('pointermove', itwPinMove); window.addEventListener('pointerup', itwPinUp); }
+  function itwStageDown(ev){
+    if (!itwPinEls() || !itwFused) return;
+    var pinEl = ev.target.closest && ev.target.closest('.itw-pin');
+    if (pinEl){ itwBeginDrag(+pinEl.getAttribute('data-idx')); ev.preventDefault(); return; }
+    if (itwPins.length >= 4) return;
+    var uv = itwStageUV(ev); itwPins.push({ u:uv.u, v:uv.v }); itwRenderPins(); itwBeginDrag(itwPins.length - 1); ev.preventDefault();
+  }
+  function itwPinDbl(ev){ var pinEl = ev.target.closest && ev.target.closest('.itw-pin'); if (!pinEl) return; itwPins.splice(+pinEl.getAttribute('data-idx'), 1); itwRenderPins(); }
+  function itwRectify(){
+    if (!itwFused || itwPins.length !== 4) return; var S = itwSize;
+    var q = itwCornerOrder(itwPins).map(function(p){ return [p.u * S, p.v * S]; });   // [TL,TR,BR,BL] in plate pixels
+    // Referential, not a zoom into the box. The pins mark a thing that should be square - a pad, a length of road -
+    // and we straighten the WHOLE plate around it. The quad lands as an axis-aligned rectangle at its own size and
+    // place (mean of its opposite edges, centred on its centroid), and the scene around it comes along, deskewed.
+    function len(a, b){ return Math.hypot(a[0]-b[0], a[1]-b[1]); }
+    var cx = (q[0][0]+q[1][0]+q[2][0]+q[3][0]) / 4, cy = (q[0][1]+q[1][1]+q[2][1]+q[3][1]) / 4;
+    var rw = (len(q[0],q[1]) + len(q[3],q[2])) / 2, rh = (len(q[0],q[3]) + len(q[1],q[2])) / 2;   // mean top/bottom, mean left/right
+    var rx0 = cx - rw/2, ry0 = cy - rh/2;
+    var hom = THOTH.homography(q);   // unit square -> the pinned quad. Beyond [0,1] it continues the same projectivity - the surrounding scene.
+    var src = itwFused, srcC = itwConf, out = new Uint8Array(S*S), outC = new Float32Array(S*S), ox, oy;
+    for (oy = 0; oy < S; oy++) for (ox = 0; ox < S; ox++){
+      var u = (ox + 0.5 - rx0) / rw, v = (oy + 0.5 - ry0) / rh;   // where this output pixel sits in the target rect (inside it for the pad, outside it for the rest)
+      var m = hom.map(u, v), sx = m[0] - 0.5, sy = m[1] - 0.5, oi = oy * S + ox;
+      if (sx < 0 || sy < 0 || sx > S - 1 || sy > S - 1){ out[oi] = 0; outC[oi] = 0; continue; }
+      var x0 = sx|0, y0 = sy|0, x1 = Math.min(S-1, x0+1), y1 = Math.min(S-1, y0+1), fx = sx - x0, fy = sy - y0;
+      var w00 = (1-fx)*(1-fy), w10 = fx*(1-fy), w01 = (1-fx)*fy, w11 = fx*fy;
+      out[oi]  = (src[y0*S+x0]*w00 + src[y0*S+x1]*w10 + src[y1*S+x0]*w01 + src[y1*S+x1]*w11) | 0;
+      outC[oi] =  srcC[y0*S+x0]*w00 + srcC[y0*S+x1]*w10 + srcC[y1*S+x0]*w01 + srcC[y1*S+x1]*w11;
+    }
+    itwFused = out; itwConf = outC; itwClearPins(); itwRender(); itwUpdateRectify();
+    var rb = $('#itwRectify'); if (rb){ rb.classList.add('pinned'); }
+    say('Intertwine — rectified. The plate is straightened around the pins, kept to the whole image. Scale or crop from here.');
+  }
+  if ($('#itwStage')){ itwPinEls(); itwStage.addEventListener('pointerdown', itwStageDown); itwStage.addEventListener('dblclick', itwPinDbl); }
+  if ($('#itwRectify')) $('#itwRectify').addEventListener('click', itwRectify);
+  if ($('#itwPinsClear')) $('#itwPinsClear').addEventListener('click', function(){ itwClearPins(); say('Intertwine — pins cleared.'); });
+  if ($('#itwOne')) $('#itwOne').addEventListener('change', function(e){ itwIntakeFiles(e.target.files); e.target.value = ''; });
+  if ($('#itwZip')) $('#itwZip').addEventListener('change', function(e){ var f = e.target.files && e.target.files[0]; if (f) itwIntakeZip(f); e.target.value = ''; });
+  (function(){ var sz = [$('#itwS512'), $('#itwS1024')]; sz.forEach(function(btn){ if (!btn) return; btn.addEventListener('click', function(){ itwSize = +btn.getAttribute('data-size'); sz.forEach(function(b){ if (b) b.classList.toggle('on', b === btn); }); itwSetStale(); }); }); })();
+  if ($('#itwGo')) $('#itwGo').addEventListener('click', itwRun);
+  if ($('#itwAuto')) $('#itwAuto').addEventListener('click', itwAutoOrient);
+  if ($('#itwToFlo')) $('#itwToFlo').addEventListener('click', itwToFloriate);
+  (function(){ var sh = [$('#itwViewFused'), $('#itwViewConf')]; sh.forEach(function(btn){ if (!btn) return; btn.addEventListener('click', function(){ itwShow = btn.getAttribute('data-show'); sh.forEach(function(b){ if (b) b.classList.toggle('on', b === btn); }); itwRender(); }); }); })();
+  window.INTERTWINE = { run: itwRun, toFloriate: itwToFloriate, stats: function(){ return itwStats; }, count: function(){ return itwStack.length; }, size: function(){ return itwSize; }, show: function(s){ itwShow = s; itwRender(); },
+    setPins: function(arr){ itwPins = arr.map(function(p){ return { u:p.u, v:p.v }; }); itwRenderPins(); }, pins: function(){ return itwPins.slice(); }, rectify: itwRectify,
+    autoOrient: itwAutoOrient, unit: function(){ return itwUnit; }, poses: function(){ return itwStack.map(function(e){ return { name:e.name, orient:e.orient, mirror:e.mirror, scale:e.scale, ncc:e.ncc, orientNcc:e.orientNcc }; }); },
+    fusedStats: function(){ var s=itwFused, n=s?s.length:0, sum=0, lit=0, i; for(i=0;i<n;i++){ sum+=s[i]; if(s[i]>0) lit++; } return { n:n, mean:n?sum/n:0, litPct:n?100*lit/n:0 }; },
+    edgeStats: function(){ var S=itwSize, s=itwFused, rows=[], y, x; for(y=0;y<S;y++){ var l=-1, r=-1; for(x=0;x<S;x++){ if(s[y*S+x]>128){ if(l<0)l=x; r=x; } } if(l>=0) rows.push([y,l,r]); }
+      var n=rows.length; if(!n) return { n:0 }; var ml=0, mr=0; rows.forEach(function(e){ ml+=e[1]; mr+=e[2]; }); ml/=n; mr/=n; var vl=0, vr=0; rows.forEach(function(e){ vl+=(e[1]-ml)*(e[1]-ml); vr+=(e[2]-mr)*(e[2]-mr); });
+      return { litRows:n, top:rows[0][0], bot:rows[n-1][0], leftStd:Math.sqrt(vl/n), rightStd:Math.sqrt(vr/n) }; } };
+
+  // ---- the Inspector (right column): this View's live property sheet ----
+  var lastStats = null;
+  function prop(k, v, cls){ return '<div class="prop'+(cls?' '+cls:'')+'"><span class="k">'+k+'</span><span class="v">'+v+'</span></div>'; }
+  function head(t){ return '<div class="prop head">'+t+'</div>'; }
+  function updateInspector(){
+    var p = document.getElementById('props'); if (!p || !state) return;
+    var on = function(b){ return b ? 'on' : 'off'; };
+    var g = function(n,d){ return state.sliders[n] ? state.sliders[n].val : d; };
+    p.innerHTML =
+      head('Read') +
+      prop('Coverage', lastStats ? lastStats.cov.toFixed(0)+'%' : '—') +
+      prop('Dominant', lastStats ? lastStats.th0.toFixed(0)+'°' : '—') +
+      head('Base') +
+      prop('Matte', 'black') +
+      prop('Supercomp.', g('super',0)+'%') +
+      head('Tone') +
+      prop('Tonal print', on(state.modes.tone)) +
+      prop('Light', g('light',72)+'%') +
+      prop('Ink', g('ink',0)+'%') +
+      prop('Tint', state.modes.tint) +
+      head('Forces') +
+      prop('Compositing', g('forces',70)+'%') +
+      prop('Coh min', g('coh',0.05).toFixed(2)) +
+      head('Terrain') +
+      prop('Notch°', g('notch',0)) +
+      prop('Flatten', on(state.modes.flatten)) +
+      head('Contrast') +
+      prop('Go-bang', state.modes.gobang ? (lastStats && lastStats.bang ? 'boosted +'+lastStats.ext.toFixed(0)+'%' : 'on') : 'off');
+  }
+
+  /* =====================================================================
+     THOTH — the maths-engine, after Paul Vigay's Thoth (RISC OS, c.2003):
+     the tilted aerial plate made square, the sacred-geometry overlays, the
+     number work, and the sonification of an image. Paul Vigay, 1964–2009.
+     His name lives here in the works, never on the glass except in Credits.
+     The engine stays dark until it is coupled — one part asks what he taught
+     us, and the other answers in his own last words. Then the ark opens.
+     ===================================================================== */
+  var PAUL_VIGAY = { years: '1964–2009',
+    answer: function(question){ return /what did paul vigay teach us/i.test(question || '') ? 'I love you' : null; } };   // the note, off Portsmouth beach, 20 Feb 2009
+  var THOTH = (function(){
+    var LIT = false, TEACHING = 'I love you', PHI = (1 + Math.sqrt(5)) / 2;
+    function gate(){ if (!LIT) throw new Error('THOTH is dark — couple it first with what Paul taught us'); }
+    // --- number ---
+    function hcf(a, b){ a = Math.abs(a | 0); b = Math.abs(b | 0); while (b){ var t = b; b = a % b; a = t; } return a; }
+    function lcm(a, b){ return (a && b) ? Math.abs(a * b) / hcf(a, b) : 0; }
+    function fib(n){ var s = [0, 1]; for (var i = 2; i <= n; i++) s.push(s[i - 1] + s[i - 2]); return s.slice(0, Math.max(1, n + 1)); }
+    // --- the plate: Thoth's headline. X/Y ratio scaling for the tilted plane... ---
+    function xyScale(pt, sx, sy, cx, cy){ cx = cx || 0; cy = cy || 0; return [cx + (pt[0] - cx) * sx, cy + (pt[1] - cy) * sy]; }
+    // ...and its general case, the four-corner free-transform (unit square -> quad P0(0,0) P1(1,0) P2(1,1) P3(0,1))
+    function homography(q){
+      var x0=q[0][0],y0=q[0][1],x1=q[1][0],y1=q[1][1],x2=q[2][0],y2=q[2][1],x3=q[3][0],y3=q[3][1];
+      var sx=x0-x1+x2-x3, sy=y0-y1+y2-y3, g, h;
+      if (Math.abs(sx)<1e-9 && Math.abs(sy)<1e-9){ g=0; h=0; } else {
+        var d=(x1-x2)*(y3-y2)-(x3-x2)*(y1-y2);
+        g=(sx*(y3-y2)-sy*(x3-x2))/d; h=((x1-x2)*sy-(y1-y2)*sx)/d;
+      }
+      var a=x1-x0+g*x1, b=x3-x0+h*x3, c=x0, dd=y1-y0+g*y1, e=y3-y0+h*y3, f=y0;
+      return { map: function(u,v){ var w=g*u+h*v+1; return [(a*u+b*v+c)/w, (dd*u+e*v+f)/w]; } };
+    }
+    // --- overlays: centres and vertices for a renderer to draw ---
+    function polygon(n, cx, cy, r, rot){ rot = rot || 0; var p = []; for (var i = 0; i < n; i++){ var A = rot - Math.PI / 2 + i * 2 * Math.PI / n; p.push([cx + r * Math.cos(A), cy + r * Math.sin(A)]); } return p; }
+    function star(n, cx, cy, rO, rI, rot){ rot = rot || 0; var p = []; for (var i = 0; i < 2 * n; i++){ var r = (i % 2) ? rI : rO, A = rot - Math.PI / 2 + i * Math.PI / n; p.push([cx + r * Math.cos(A), cy + r * Math.sin(A)]); } return p; }
+    function seedOfLife(cx, cy, r){ var c = [[cx, cy]]; for (var i = 0; i < 6; i++){ var A = i * Math.PI / 3; c.push([cx + r * Math.cos(A), cy + r * Math.sin(A)]); } return c; }
+    function flowerOfLife(cx, cy, r, rings){ rings = rings || 2; var c = [], seen = {}; for (var q = -rings; q <= rings; q++) for (var s = Math.max(-rings, -q - rings); s <= Math.min(rings, -q + rings); s++){ var x = cx + r * (q + s / 2), y = cy + r * (s * Math.sqrt(3) / 2), k = x.toFixed(2) + ',' + y.toFixed(2); if (!seen[k]){ seen[k] = 1; c.push([x, y]); } } return c; }
+    function spiral(cx, cy, a, b, turns, log){ var p = [], steps = Math.max(8, (turns || 1) * 48); for (var i = 0; i <= steps; i++){ var th = i / steps * (turns || 1) * 2 * Math.PI, r = log ? a * Math.exp(b * th) : a + b * th; p.push([cx + r * Math.cos(th), cy + r * Math.sin(th)]); } return p; }
+    // --- the sonification thesis: a dimension, a ratio, sounded ---
+    function ratioToNote(ratio, base){ return (base || 220) * ratio; }
+    function ratioToSemitone(ratio){ return 12 * Math.log(ratio) / Math.log(2); }
+    var ark = { hcf:hcf, lcm:lcm, fib:fib, PHI:PHI, xyScale:xyScale, homography:homography, polygon:polygon, star:star, seedOfLife:seedOfLife, flowerOfLife:flowerOfLife, spiral:spiral, ratioToNote:ratioToNote, ratioToSemitone:ratioToSemitone };
+    var pub = { ask: function(){ return 'What did Paul Vigay teach us?'; }, couple: function(ans){ if (ans === TEACHING) LIT = true; return LIT; }, lit: function(){ return LIT; } };
+    Object.keys(ark).forEach(function(k){ pub[k] = (typeof ark[k] === 'function') ? function(){ gate(); return ark[k].apply(null, arguments); } : ark[k]; });
+    return pub;
+  })();
+  // the coupling ritual: one part asks what he taught us, the other answers, and the ark opens.
+  THOTH.couple(PAUL_VIGAY.answer(THOTH.ask()));
+  window.THOTH = THOTH; window.PAUL_VIGAY = PAUL_VIGAY;
+  if (THOTH.lit()) console.log('THOTH coupled — the ark is open. Geometric analysis after Paul Vigay, 1964–2009. Message: I love you.');
+
+  setLight(recall('light', 'night'));
+  manualGlass = recall('glass', 0); applyGlass();   // Glassitect: restore the surface translucency
+  // the Erlic log is the artifact. Restore it, or start from the standard Floriate log.
+  erlicLog = recall('erlic', null);
+  if (!Array.isArray(erlicLog) || !erlicLog.length) erlicLog = DEFAULT_LOG.slice();
+  reState();
+  // the Flowerbox now lives in IndexedDB. Load it (migrating any localStorage bouquet once), then paint it.
+  gallery = []; sources = {};
+  var lastSrc = recall('lastSrc', null);
+  var wantFileRestore = !!(lastSrc && lastSrc.id && /^file:/.test(lastSrc.id));   // its pixels live in the sources pool — wait for it
+  var booted = false;
+  idbOpen().then(function(){ return Promise.all([idbAll('gallery'), idbAll('sources')]); }).then(function(r){
+    var g = r[0] || [], s = r[1] || [];
+    s.forEach(function(row){ sources[row.id] = row.url; });   // the source pool always comes aboard — Reload restores from it
+    if (!g.length){
+      var lsG = recall('gallery', null), lsS = recall('sources', null);
+      if (Array.isArray(lsG) && lsG.length){          // migrate the old localStorage store, once
+        gallery = lsG.slice();
+        gallery.forEach(function(x){ idbPut('gallery', x).catch(function(){}); });
+        if (lsS && typeof lsS === 'object') Object.keys(lsS).forEach(function(k){ sources[k] = lsS[k]; idbPut('sources', { id: k, url: lsS[k] }).catch(function(){}); });
+        try { localStorage.removeItem('cw.gallery'); localStorage.removeItem('cw.sources'); } catch (e){}
+        say('Flowerbox moved to the durable store — ' + gallery.length + ' cell' + (gallery.length === 1 ? '' : 's') + ' carried over.');
+      }
+    } else {
+      gallery = g.sort(function(a, b){ return b.ts - a.ts; });
+    }
+    renderFlowerbox(); updateTabCount();
+    if (!booted){ booted = true; if (!restoreSource()) loadByName(state.source); }   // now the pixels are aboard
+  }).catch(function(){ if (!booted){ booted = true; loadByName(state.source); } say('The Flowerbox store could not open — snapshots will last this session only.'); });
+  renderRail(); renderLog(); applyPlinthH(); renderTabs(); measureNorth(); applyNorth();
+  setView(recall('view', 'floriate'));
+  updateInspector(); updateTransport();
+  bootYard();   // autoload the Through Line applets, then attach and report
+  // First paint. A remembered sample or plate lands now. A remembered file image waits for the sources pool.
+  if (!wantFileRestore && !booted){ booted = true; if (!restoreSource()) loadByName(state.source); }
+})();
+</script>
+</body>
+</html>
